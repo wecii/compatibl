@@ -17,8 +17,8 @@ export class Badge {
   host: HTMLElement; private root: HTMLElement; private pop: HTMLElement | null = null; private status: JobStatus = { state: 'not-analyzed' };
   private onDoc = (e: Event) => { if (this.pop && !e.composedPath().includes(this.host)) this.close(); };
   private onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') this.close(); };
-  constructor(public key: string, private actions: Actions) {
-    const s = shadowHost({ 'data-jm-badge': key });
+  constructor(public key: string, private actions: Actions, private opts: { attr?: string; compact?: boolean } = {}) {
+    const s = shadowHost({ [opts.attr ?? 'data-jm-badge']: key });
     this.host = s.host; this.root = s.root; this.render();
   }
   set(status: JobStatus) { this.status = status; this.render(); }
@@ -26,9 +26,9 @@ export class Badge {
     const i = badgeInfo(this.status);
     const wrap = h('span', { class: 'wrap' });
     const btn = h('button', {
-      class: `badge ${i.cls}`, title: i.title, 'aria-haspopup': 'dialog', 'aria-expanded': String(!!this.pop),
+      class: `badge ${i.cls}`, title: this.status.state === 'done' ? `${i.text} · ${i.title}` : i.title, 'aria-haspopup': 'dialog', 'aria-expanded': String(!!this.pop),
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); this.pop ? this.close() : this.open(); },
-    }, h('span', { class: 'dot' }), i.text);
+    }, h('span', { class: 'dot' }), this.opts.compact && this.status.state === 'done' && this.status.result.overallScore != null ? `${this.status.result.overallScore}%` : i.text);
     wrap.append(btn);
     if (this.pop) { this.pop = this.buildPop(); wrap.append(this.pop); }
     this.root.replaceChildren(wrap);

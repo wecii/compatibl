@@ -105,7 +105,7 @@ export const linkedin: SiteAdapter = {
       input.salaryText = /[$€£]\s?\d[\d,.]*[kK]?(\s?[-–/]\s?[$€£]?\s?\d[\d,.]*[kK]?)?/.exec(prefs)?.[0] ?? null;
       input.applyUrl = abs(first<HTMLAnchorElement>(pane, ['a.jobs-apply-button[href]', 'a[href*="/jobs/view/"][href*="apply"]'])?.getAttribute('href'), url);
       input.description = description;
-      return { key: stableKey('linkedin', id, input.url), input, anchor: titleEl?.parentElement ?? null };
+      return { key: stableKey('linkedin', id, input.url), input, anchor: titleEl ?? null };
     } catch { return null; }
   },
 };

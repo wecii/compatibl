@@ -37,6 +37,7 @@ describe('Controller on LinkedIn listing', () => {
     expect([...badges()].every((b) => badgeText(b)!.includes('Not Analyzed'))).toBe(true);
     for (let i = 0; i < 5; i++) await c.scan(); // unchanged DOM → nothing new
     expect(badges().length).toBe(3);
+    expect(document.querySelectorAll('[data-jm-title-badge]').length).toBe(1);
     expect(calls.filter((x) => x.kind === 'lookup')).toHaveLength(2); // one for cards, one for the split-view detail
     c.stop();
   });

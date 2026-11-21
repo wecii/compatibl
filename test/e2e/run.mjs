@@ -84,8 +84,13 @@ try {
     await page.locator('[data-jm-panel] .num').waitFor({ timeout: 30000 });
     const score = Number(await page.locator('[data-jm-panel] .num').textContent());
     assert.ok(score >= 0 && score <= 100, `score ${score}`);
-    await page.waitForFunction(() => /\d+% — /.test(document.querySelector('[data-jm-badge="linkedin:3801234567"]')?.shadowRoot?.textContent ?? ''), null, { timeout: 5000 });
+    await page.waitForFunction(() => /^\s*\d+%\s*$/.test(document.querySelector('[data-jm-badge="linkedin:3801234567"]')?.shadowRoot?.querySelector('.badge')?.textContent ?? ''), null, { timeout: 5000 });
     assert.equal(invocations(), 3, 'resume parse + one normalize + one match CLI call');
+    // listing: compact score at the LEFT (first child) of the card; detail: full score chip right after the title
+    const left = await page.evaluate(() => { const b = document.querySelector('[data-jm-badge="linkedin:3801234567"]'); return b.parentElement.firstElementChild === b; });
+    assert.ok(left, 'card badge is the first child of its card');
+    const tb = await page.evaluate(() => { const t = document.querySelector('[data-jm-title-badge]'); return t && { prev: t.previousElementSibling?.tagName, text: t.shadowRoot.querySelector('.badge').textContent }; });
+    assert.ok(tb && /\d+% — /.test(tb.text), JSON.stringify(tb));
   });
   await step('"Show conversation": prompt sent, raw response and total tokens are visible', async () => {
     await page.locator('[data-jm-panel] button:has-text("Show conversation")').click();
@@ -103,7 +108,7 @@ try {
   });
   await step('reload reuses cached result — no new CLI calls, no duplicates', async () => {
     await page.reload(); await page.waitForSelector('[data-jm-badge]');
-    await page.waitForFunction(() => /\d+% — /.test(document.querySelector('[data-jm-badge="linkedin:3801234567"]')?.shadowRoot?.textContent ?? ''), null, { timeout: 10000 });
+    await page.waitForFunction(() => /^\s*\d+%\s*$/.test(document.querySelector('[data-jm-badge="linkedin:3801234567"]')?.shadowRoot?.querySelector('.badge')?.textContent ?? ''), null, { timeout: 10000 });
     assert.equal(invocations(), 3);
     assert.equal(await page.locator('[data-jm-badge]').count(), 3);
     assert.equal(await page.locator('[data-jm-panel]').count(), 1);

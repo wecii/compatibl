@@ -17,6 +17,7 @@ export class Controller {
   private badgeEl = new WeakMap<HTMLElement, string>();    // card element -> key (processed marker)
   private cards = new Map<string, { card: JobCard; seen: boolean }>();
   private panel: Panel | null = null;
+  private titleBadge: Badge | null = null;
   private detailKey: string | null = null;
   private lastUrl = '';
   private state: StateInfo | null = null;
@@ -59,15 +60,15 @@ export class Controller {
 
   private clearAll() {
     for (const b of this.badges.values()) b.destroy();
-    this.badges.clear(); this.cards.clear(); this.panel?.destroy(); this.panel = null; this.detailKey = null; this.inputs.clear();
+    this.badges.clear(); this.cards.clear(); this.panel?.destroy(); this.panel = null; this.titleBadge?.destroy(); this.titleBadge = null; this.detailKey = null; this.inputs.clear();
   }
 
   async scan() {
     const url = this.env.getUrl();
     if (url.href !== this.lastUrl) { // SPA navigation → drop everything tied to the previous page
       this.lastUrl = url.href;
-      this.panel?.destroy(); this.panel = null; this.detailKey = null;
-      this.env.doc.querySelectorAll('[data-jm-badge],[data-jm-panel]').forEach((n) => n.remove()); // also strips orphans from a previous run
+      this.panel?.destroy(); this.panel = null; this.titleBadge?.destroy(); this.titleBadge = null; this.detailKey = null;
+      this.env.doc.querySelectorAll('[data-jm-badge],[data-jm-title-badge],[data-jm-panel]').forEach((n) => n.remove()); // also strips orphans from a previous run
       for (const b of this.badges.values()) b.destroy();
       this.badges.clear(); this.cards.clear(); this.queuedForAuto.clear();
     }
@@ -81,11 +82,11 @@ export class Controller {
       live.add(c.key);
       if ((this.inputs.get(c.key)?.description.length ?? 0) <= c.input.description.length) this.inputs.set(c.key, c.input); // never clobber a richer detail input
       const existing = this.badges.get(c.key);
-      if (existing && existing.host.isConnected && c.anchor.contains(existing.host)) { this.cards.set(c.key, { card: c, seen: this.cards.get(c.key)?.seen ?? false }); continue; }
+      if (existing && existing.host.isConnected && c.element.contains(existing.host)) { this.cards.set(c.key, { card: c, seen: this.cards.get(c.key)?.seen ?? false }); continue; }
       if (existing) existing.destroy();
-      if (c.anchor.querySelector(`[data-jm-badge]`) ) c.anchor.querySelectorAll('[data-jm-badge]').forEach((n) => n.remove()); // never duplicate
-      const b = new Badge(c.key, this.actionsFor(c.key));
-      c.anchor.append(b.host);
+      c.element.querySelectorAll('[data-jm-badge]').forEach((n) => n.remove()); // never duplicate
+      const b = new Badge(c.key, this.actionsFor(c.key), { compact: true });
+      c.element.prepend(b.host); // left side of the card
       this.badges.set(c.key, b); this.badgeEl.set(c.element, c.key); this.cards.set(c.key, { card: c, seen: false });
       b.set(this.statuses.get(c.key) ?? { state: 'not-analyzed' });
       this.io?.observe(c.element);
@@ -95,7 +96,8 @@ export class Controller {
     if (fresh.length) await this.lookup(fresh.map((c) => ({ key: c.key, input: c.input })));
 
     // detail panel
-    if (!detail) { if (this.panel && !this.env.doc.contains(this.panel.host)) { this.panel = null; this.detailKey = null; } return; }
+    if (!detail) { this.titleBadge?.destroy(); this.titleBadge = null; if (this.panel && !this.env.doc.contains(this.panel.host)) { this.panel = null; this.detailKey = null; } return; }
+    this.placeTitleBadge(detail);
     const descChanged = this.inputs.get(detail.key)?.description !== detail.input.description;
     this.inputs.set(detail.key, detail.input);
     if (this.detailKey !== detail.key || !this.panel || !this.env.doc.contains(this.panel.host)) {
@@ -108,6 +110,18 @@ export class Controller {
       await this.lookup([{ key: detail.key, input: detail.input }]);
       await this.maybeAuto(detail.key);
     } else if (descChanged) { await this.lookup([{ key: detail.key, input: detail.input }]); await this.maybeAuto(detail.key); }
+  }
+
+  /** Score chip right next to the job title on detail pages (re-attached if the site re-renders the title). */
+  private placeTitleBadge(detail: DetailJob) {
+    const a = detail.anchor;
+    if (!a) return;
+    if (this.titleBadge && this.titleBadge.key === detail.key && a.nextElementSibling === this.titleBadge.host) return;
+    this.titleBadge?.destroy();
+    this.titleBadge = new Badge(detail.key, this.actionsFor(detail.key), { attr: 'data-jm-title-badge' });
+    this.titleBadge.host.style.marginLeft = '10px'; this.titleBadge.host.style.verticalAlign = 'middle';
+    a.after(this.titleBadge.host);
+    this.titleBadge.set(this.statuses.get(detail.key) ?? { state: 'not-analyzed' });
   }
 
   private async lookup(jobs: { key: string; input: JobExtractionInput }[]) {
@@ -130,7 +144,7 @@ export class Controller {
   private setStatus(key: string, status: JobStatus) {
     this.statuses.set(key, status);
     this.badges.get(key)?.set(status);
-    if (key === this.detailKey) this.panel?.set(status);
+    if (key === this.detailKey) { this.panel?.set(status); this.titleBadge?.set(status); }
     this.applyFilter();
   }
 
