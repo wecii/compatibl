@@ -127,3 +127,33 @@ describe('prefetch of virtualized listing ids', () => {
     c.stop();
   });
 });
+
+describe('left list of analyzed jobs', () => {
+  const done = (title: string, score: number, label = 'good') => ({ state: 'done', cached: true, job: { metadata: { title, company: 'Acme' }, location: {}, compensation: {}, requirements: { mustHave: [], niceToHave: [] }, responsibilities: [], confidence: 0.8 }, result: { overallScore: score, rawScore: score, capped: false, label, confidence: 0.8, categories: {}, weightsUsed: {}, strengths: [], concerns: [], matchedRequirements: [], missingRequirements: [], partialMatches: [], insufficientInfo: [], hardConstraintViolations: [], explanation: '', analyzedAt: new Date().toISOString() } }) as unknown as JobStatus;
+  it('lists analyzed jobs of the page best-first, collapsed by default, and opens a card on click', async () => {
+    const href = 'https://www.linkedin.com/jobs/search/?currentJobId=3801234567';
+    const { c } = setup(fx('linkedin/listing.html'), href);
+    await c.start();
+    const list = () => document.querySelector('[data-jm-list]')!.shadowRoot!;
+    expect(document.querySelectorAll('[data-jm-list]').length).toBe(1);
+    expect(list().querySelector('.lpanel')!.classList.contains('closed')).toBe(true);
+    expect(list().querySelectorAll('.item').length).toBe(0);
+    c.onPush({ kind: 'status', key: 'linkedin:3801234567', status: done('Senior A', 61, 'partial') });
+    c.onPush({ kind: 'status', key: 'linkedin:3809876543', status: done('Backend B', 88, 'strong') });
+    const items = [...list().querySelectorAll('.item')];
+    expect(items.map((i) => i.querySelector('.sc')!.textContent)).toEqual(['88%', '61%']);
+    expect(items[0].querySelector('.t')!.textContent).toBe('Backend B');
+    let clicked = 0; document.querySelector('a[href*="3809876543"]')!.addEventListener('click', (e) => { e.preventDefault(); clicked++; });
+    (items[0] as HTMLButtonElement).click();
+    expect(clicked).toBe(1);
+    await c.scan(); await c.scan();
+    expect(document.querySelectorAll('[data-jm-list]').length).toBe(1); // never duplicated
+    c.stop();
+  });
+  it('is not shown on single-job detail pages', async () => {
+    const { c } = setup(fx('greenhouse/detail.html'), 'https://boards.greenhouse.io/hooli/jobs/4001');
+    await c.start();
+    expect(document.querySelectorAll('[data-jm-list]').length).toBe(0);
+    c.stop();
+  });
+});

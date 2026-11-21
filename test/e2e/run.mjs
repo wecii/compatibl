@@ -110,6 +110,12 @@ try {
     await page.reload(); await page.waitForSelector('[data-jm-badge]');
     await page.waitForFunction(() => /^\s*\d+%\s*$/.test(document.querySelector('[data-jm-badge="linkedin:3801234567"]')?.shadowRoot?.querySelector('.badge')?.textContent ?? ''), null, { timeout: 10000 });
     assert.equal(invocations(), 3);
+    // left list: previously analyzed job of this listing page is listed right after reload (from cache)
+    await page.locator('[data-jm-list] .tab').click();
+    await page.locator('[data-jm-list] .item').first().waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('[data-jm-list] .item').count(), 1);
+    assert.match(await page.locator('[data-jm-list] .item').first().innerText(), /^\d+%/);
+    assert.equal(await page.locator('[data-jm-list]').count(), 1);
     assert.equal(await page.locator('[data-jm-badge]').count(), 3);
     assert.equal(await page.locator('[data-jm-panel]').count(), 1);
   });

@@ -64,3 +64,30 @@ export class Panel {
   }
   destroy() { this.host.remove(); }
 }
+
+export interface ListEntry { key: string; title: string; company: string | null; score: number | null; cls: string; label: string; rendered: boolean }
+
+/** Left-side collapsible list of already-analyzed jobs on the current listing page (best first). */
+export class ListPanel {
+  host: HTMLElement; private root: HTMLElement; private open = false; private entries: ListEntry[] = []; private total = 0;
+  constructor(private onPick: (key: string) => void) {
+    const s = shadowHost({ 'data-jm-list': '1' }); this.host = s.host; this.root = s.root; this.host.style.cssText = 'all:initial'; this.render();
+  }
+  set(entries: ListEntry[], total: number) {
+    const same = total === this.total && JSON.stringify(entries) === JSON.stringify(this.entries);
+    this.entries = entries; this.total = total; if (!same) this.render();
+  }
+  private render() {
+    const prevScroll = this.root.querySelector('.body')?.scrollTop ?? 0;
+    const list = this.entries.length
+      ? this.entries.map((e) => h('button', { class: `item ${e.cls}`, disabled: !e.rendered, title: e.rendered ? `${e.label} — click to open` : 'Scroll the list to load this job', onclick: () => this.onPick(e.key) },
+          h('span', { class: 'sc' }, e.score == null ? '—' : `${e.score}%`),
+          h('span', {}, h('div', { class: 't' }, e.title), h('div', { class: 'mut' }, `${e.company ?? ''}${e.company ? ' · ' : ''}${e.label}`))))
+      : [h('p', { class: 'mut' }, 'No analyzed jobs on this page yet. Open a job and press Analyze.')];
+    this.root.replaceChildren(h('aside', { class: `lpanel ${this.open ? '' : 'closed'}`, 'aria-label': 'Analyzed jobs on this page' },
+      h('button', { class: 'tab', 'aria-expanded': String(this.open), onclick: () => { this.open = !this.open; this.render(); } }, this.open ? 'Hide list' : `Analyzed (${this.entries.length})`),
+      h('div', { class: 'body' }, h('h3', {}, 'Analyzed on this page'), h('div', { class: 'mut' }, `${this.entries.length} of ${this.total} jobs · best match first`), list)));
+    const b = this.root.querySelector('.body'); if (b) b.scrollTop = prevScroll;
+  }
+  destroy() { this.host.remove(); }
+}
