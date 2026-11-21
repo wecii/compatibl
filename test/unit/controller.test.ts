@@ -153,7 +153,7 @@ describe('left list of analyzed jobs', () => {
   it('is not shown on single-job detail pages', async () => {
     const { c } = setup(fx('greenhouse/detail.html'), 'https://boards.greenhouse.io/hooli/jobs/4001');
     await c.start();
-    expect(document.querySelectorAll('[data-jm-list]').length).toBe(0);
+    expect(document.querySelectorAll('[data-jm-list]').length).toBe(0); // greenhouse detail has no listing cards
     c.stop();
   });
 });

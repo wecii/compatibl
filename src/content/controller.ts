@@ -164,7 +164,7 @@ export class Controller {
 
   /** Left panel: analyzed jobs of the current listing page, best first. Only shown on listing pages (≥1 job id on the page). */
   private refreshList() {
-    if (this.pageKeys.size < 2) { this.list?.destroy(); this.list = null; return; }
+    if (this.pageKeys.size < 1) { this.list?.destroy(); this.list = null; return; }
     if (!this.list || !this.env.doc.contains(this.list.host)) {
       this.list?.destroy();
       this.list = new ListPanel((key) => this.openFromList(key));
