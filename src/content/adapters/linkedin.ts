@@ -1,15 +1,17 @@
 import type { JobCard, DetailJob, SiteAdapter } from './types';
 import { abs, emptyInput, first, htmlToText, inferWorkModel, stableKey, text } from './util';
 
-const ID_RE = /\/jobs\/view\/(?:[^/?#]*-)?(\d{5,})/;
-const idFromHref = (h: string | null | undefined) => (h ? ID_RE.exec(h)?.[1] ?? null : null);
+// A job link is either /jobs/view/<id> (classic) or any link carrying ?currentJobId=<id> (new search-results layout: cards switch the detail pane).
+const ID_RE = /\/jobs\/view\/(?:[^/?#]*-)?(\d{5,})|[?&]currentJobId=(\d{5,})/;
+const idFromHref = (h: string | null | undefined) => { const m = h ? ID_RE.exec(h) : null; return m ? m[1] ?? m[2] ?? null : null; };
+const JOB_LINK = 'a[href*="/jobs/view/"], a[href*="currentJobId="]';
 
 function cardId(el: HTMLElement): string | null {
   const d = el.getAttribute('data-occludable-job-id') ?? el.getAttribute('data-job-id') ?? el.querySelector('[data-job-id]')?.getAttribute('data-job-id');
   if (d && /^\d+$/.test(d)) return d;
   const urn = el.getAttribute('data-entity-urn')?.match(/(\d{5,})$/);
   if (urn) return urn[1];
-  return idFromHref(el.querySelector<HTMLAnchorElement>('a[href*="/jobs/view/"]')?.getAttribute('href'));
+  return idFromHref(el.querySelector<HTMLAnchorElement>(JOB_LINK)?.getAttribute('href'));
 }
 
 /**
@@ -18,8 +20,8 @@ function cardId(el: HTMLElement): string | null {
  */
 function anchorCards(doc: Document): { id: string; element: HTMLElement; input: ReturnType<typeof emptyInput> }[] {
   const out = new Map<string, { id: string; element: HTMLElement; input: ReturnType<typeof emptyInput> }>();
-  const links = [...doc.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]')];
-  const idsIn = (el: Element) => new Set([...el.querySelectorAll('a[href*="/jobs/view/"]')].map((a) => idFromHref(a.getAttribute('href'))).filter(Boolean));
+  const links = [...doc.querySelectorAll<HTMLAnchorElement>(JOB_LINK)];
+  const idsIn = (el: Element) => new Set([...el.querySelectorAll(JOB_LINK)].map((a) => idFromHref(a.getAttribute('href'))).filter(Boolean));
   for (const a of links) {
     const id = idFromHref(a.getAttribute('href'));
     if (!id || out.has(id)) continue;
@@ -62,7 +64,7 @@ export const linkedin: SiteAdapter = {
   listKeys(doc) {
     const ids = new Set<string>();
     doc.querySelectorAll<HTMLElement>('[data-occludable-job-id],[data-job-id],[data-entity-urn*="jobPosting"]').forEach((e) => { const id = cardId(e); if (id) ids.add(id); });
-    doc.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]').forEach((a) => { const id = idFromHref(a.getAttribute('href')); if (id) ids.add(id); });
+    doc.querySelectorAll<HTMLAnchorElement>(JOB_LINK).forEach((a) => { const id = idFromHref(a.getAttribute('href')); if (id) ids.add(id); });
     return [...ids].map((id) => `linkedin:${id}`);
   },
   extractCards(doc, url) {

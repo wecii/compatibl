@@ -25,3 +25,15 @@ it('detail title: ignores feedback-widget h2 and other jobs in the left list', (
   document.body.innerHTML = `<main><h2>Bu arama sonuçları faydalı mıydı?</h2><div id="job-details">${'Some long description text for the job. '.repeat(5)}</div></main>`;
   expect(pickAdapter(url).extractDetail(document, url)).toBeNull(); // no trustworthy title → no (wrong) detail
 });
+
+it('detects cards whose links only carry ?currentJobId= (new search-results layout)', () => {
+  const url = new URL('https://www.linkedin.com/jobs/search-results/?currentJobId=5100000003&keywords=eng');
+  document.body.innerHTML = `<main><div><div role="list">
+    ${[1, 2, 3, 4, 5].map((n) => `<div class="c${n}"><div><a href="/jobs/search-results/?currentJobId=510000000${n}&keywords=eng"><span>Job Title ${n}</span></a><div><span>Company ${n}</span></div><div><span>Berlin</span></div></div></div>`).join('')}
+  </div></div></main>`;
+  const a = pickAdapter(url);
+  const cards = a.extractCards(document, url);
+  expect(cards.map((c) => c.key)).toEqual([1, 2, 3, 4, 5].map((n) => `linkedin:510000000${n}`));
+  expect(cards[2].input).toMatchObject({ title: 'Job Title 3', company: 'Company 3' });
+  expect(a.listKeys!(document)).toHaveLength(5);
+});
