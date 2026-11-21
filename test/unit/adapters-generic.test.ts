@@ -67,4 +67,17 @@ describe('generic adapter', () => {
     expect(() => extractJsonLdJob(document, U('https://a.b/'), 'generic')).not.toThrow();
     expect(g.extractDetail(document, U('https://a.b/'))).toBeNull();
   });
+  it('Ashby board: bare /<org>/<uuid> links are job cards on ashbyhq.com only', () => {
+    load('ashby/board.html');
+    const cards = g.extractCards(document, U('https://jobs.ashbyhq.com/Acme'));
+    expect(cards.map((c) => c.input.title)).toEqual(['Backend Engineer', 'Platform Engineer', 'Data Engineer']);
+    expect(g.extractCards(document, U('https://notes.example.com/Acme'))).toEqual([]); // UUID links on other sites are not trusted
+  });
+  it('JSON-LD teaser only → full description is taken from the DOM block around the posting title', () => {
+    load('generic/jsonld-teaser.html');
+    const d = g.extractDetail(document, U('https://acme.example/careers/job/1'))!;
+    expect(d.input.title).toBe('Senior B2B Sales Manager');
+    expect(d.input.description).toContain('Requirements: 5+ years in B2B sales'); expect(d.input.description).toContain('Benefits:');
+    expect(d.input.description).not.toContain('© Acme');
+  });
 });

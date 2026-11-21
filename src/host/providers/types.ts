@@ -1,6 +1,6 @@
 import type { ProviderInfo, Usage } from '../../shared/protocol';
 
-export type Task = 'normalizeJob' | 'analyzeMatch' | 'parseResume';
+export type Task = 'normalizeJob' | 'analyzeMatch' | 'parseResume' | 'tailorCv' | 'tailorCoverLetter' | 'answerQuestions';
 
 export interface RunOptions { model?: string | null; /** called with token usage when the CLI reports it */ onUsage?: (u: Usage) => void }
 

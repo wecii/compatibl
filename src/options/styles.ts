@@ -18,4 +18,5 @@ button.primary{background:var(--ac);color:var(--acfg);border-color:var(--ac)}but
 .chip button{border:none;background:none;padding:0 6px;color:var(--mut)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 16px}
 .notice{border-left:4px solid var(--ac);padding:8px 12px;background:var(--bg);border-radius:4px}
+.card{border:1px solid var(--bd);border-radius:8px;padding:4px 12px 10px;margin:10px 0;background:var(--bg)}
 `;

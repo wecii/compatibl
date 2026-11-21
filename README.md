@@ -37,11 +37,25 @@ npm run build
 `npm run setup -- --browser arc|chrome|chromium|brave`, `--claude /path/to/claude`, `--codex /path/to/codex`, `--uninstall`.
 
 ## Using it
-* **LinkedIn jobs / Greenhouse / Lever**: content scripts run automatically (host permissions limited to these domains).
-* **Any other site** (generic adapter: JSON-LD `JobPosting`, microdata, conservative semantic fallback): click the toolbar icon on the page (uses `activeTab`; no broad host permission).
+* **Every https site**: the content script runs on all https pages and frames (so job boards like Ashby, company career pages and embedded application iframes work without per-site setup). It stays inert unless the page looks like a job posting / listing / application form: nothing is sent anywhere, no UI is injected, and the rescan rate backs off on ordinary pages. You can switch it off in Settings (*Extension enabled on job sites*).
+* Site adapters: LinkedIn, Greenhouse, Lever, plus a generic adapter (JSON-LD `JobPosting`, microdata, conservative semantic fallback; Ashby board links; full description taken from the DOM when JSON-LD only carries a teaser).
 * Listing cards show `Not Analyzed` until content is available; **no score is shown until a real analysis exists**. Listing-only cards show a *preliminary* state; open the job (or the split-view detail) to analyze.
 * Detail panel: **Analyze / Reanalyze**, category breakdown, matched / partial / missing / insufficient requirements, hard constraints, explanation, structured job data.
 * Settings: auto-analyze (`off` | `visible` detail), concurrency (1–4), min-score dimming (never hides/reorders), category weights (defaults 35/20/20/15/10).
+
+## Tailored CV & cover letter (PDF)
+Settings → **Documents**: paste your base CV (or load text from a PDF locally), optional extra facts the CV does not state, your fixed cover-letter template and your own rules.
+On an analyzed job, the panel has **Improve CV** and **Improve cover letter**. They write, per job, into `~/Documents/Compatibl/<company>-<title>-<id>/`:
+`cv.pdf`, `cv.md`, `cv-changes.md` (every edit, with the ones to double-check flagged) and `cover-letter.pdf`, `cover-letter.md`.
+* Truthfulness rules are fixed in the prompt: no technology/tool/certification/employer/number is ever added unless it is in your CV or notes; soft skills may be added; the CV is only **extended** (nothing is deleted or shortened, order is kept); partial matches are worked into the CV; hard requirements you do not cover are listed as *not claimed*.
+* The look is a fixed template (one-page Letter, serif name, section rules) rendered to PDF by a Chromium-family browser already on your machine (Chrome, Edge, Chromium, Brave, Arc) in headless mode; the PDF shrinks to fit one page when possible. Host `config.json` keys: `outputDir` (absolute), `browserPath` (absolute). Env overrides: `JOBMATCH_OUTPUT_DIR`, `JOBMATCH_BROWSER_PATH`.
+* Your CV is sent to your AI CLI only when you press one of these buttons (privacy acknowledgement required).
+
+## Application form assistant
+On job application forms (also inside iframes such as embedded Greenhouse forms) every open-ended question gets a **Fill this field** control (plus the judgment fields: work authorization, notice period, salary), with an optional **hint** ("use my Metavest experience"). Answers come from your **answer bank** (Settings → Application forms; inserted word for word) or, if nothing matches, an AI draft written only from your CV, notes and applicant details. Names, e-mail, phone and demographic/sensitive fields are never touched, dropdown (Yes/No) questions are skipped, nothing is ever submitted, and every fill has **Undo**. Generated text is filtered for meta-talk ("based on the provided CV…"). *Draft common answers from my CV* seeds the bank.
+
+## Per-job flags
+In the job panel and on the analyzed jobs page: **Requires a language I don't speak** (detected from the posting's required languages vs. your profile; tick/untick to override, reset to automatic) and **NotCompatibl** (manual). Either one acts like a hard constraint when a result is shown (score capped at 39; label *Blocked* / *Not compatible*); both are filterable and never change the stored analysis.
 
 ## Analyzed jobs page & application status
 `chrome-extension://<id>/jobs.html` (link in Options and in the job panel: **All analyzed jobs**; clicking the toolbar icon on a non-web page also opens it).
@@ -77,7 +91,8 @@ employment type, hard-constraint violations, analyzed within), and an **Applied*
 * `spawn` with an argv array, no shell; job/résumé text goes **only via stdin**, wrapped as untrusted data.
 * Claude: `--tools ""` (no tools), no MCP/settings/slash commands, no session persistence, empty temp cwd. Codex: `--sandbox read-only`, ephemeral, empty temp cwd.
 * Every model output is validated with strict zod schemas (extra fields rejected); invalid → `INVALID_OUTPUT`.
-* Native host `allowed_origins` is the single extension ID; content scripts may only call analyze/lookup-style requests (profile/settings/résumé/cache need an extension page).
+* Native host `allowed_origins` is the single extension ID; content scripts may only call analyze/lookup/flag/tailor/form-answer style requests (profile, settings, CV/documents, answer bank and cache need an extension page).
+* The content script has access to every https page (needed for arbitrary career sites and embedded forms); it only reads page content when a job posting or application form is detected, and only sends it to your local AI CLI when you analyze, tailor or fill.
 * Rendering uses DOM APIs/text nodes only (no `innerHTML` with page/model data).
 * No analytics, no remote calls from the extension. Logs never contain résumé/job text.
 
@@ -93,4 +108,6 @@ employment type, hard-constraint violations, analyzed within), and an **Applied*
 * Chrome/Arc: automated browser tests run in Playwright's Chromium. Loading in your real Chrome/Arc, and Arc native messaging, are **not automatically verified** — follow the install steps and run `npm run doctor`.
 * Gemini CLI is not implemented; add a provider in `src/host/providers/` (interface in `types.ts`).
 * Linux/Windows native-host registration is not implemented.
+* The form assistant was exercised live on Greenhouse (embedded iframe) and Ashby application pages; other ATS layouts may need label/field tweaks. Select/radio/checkbox questions are not filled.
+* Generated CVs add content, so they can exceed one page; the layout shrinks to a floor and the panel warns when it spills over. The default model (`haiku`) is fast but works partial requirements into the CV less thoroughly than a stronger model.
 * Résumé PDF upload → pdf.js worker → `parseResume` is covered by the Playwright E2E (tiny generated PDF, mock CLI); real-world multi-column résumés are untested.

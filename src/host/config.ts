@@ -2,7 +2,7 @@ import { existsSync, readFileSync, accessSync, constants, statSync } from 'node:
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-export interface HostConfig { claudePath?: string; codexPath?: string; timeoutMs?: number; concurrency?: number; /** non-secret provider env captured by `npm run setup` (e.g. CLAUDE_CODE_USE_BEDROCK, AWS_PROFILE) */ env?: Record<string, string> }
+export interface HostConfig { claudePath?: string; codexPath?: string; timeoutMs?: number; concurrency?: number; /** absolute folder for generated CVs / cover letters (default ~/Documents/Compatibl) */ outputDir?: string; /** absolute path of a Chrome/Edge/Chromium binary used to render PDFs (auto-detected when unset) */ browserPath?: string; /** non-secret provider env captured by `npm run setup` (e.g. CLAUDE_CODE_USE_BEDROCK, AWS_PROFILE) */ env?: Record<string, string> }
 
 export function loadConfig(hostDir: string | null): HostConfig {
   if (!hostDir) return {};

@@ -1,11 +1,14 @@
 import { JOB_SCHEMA_VERSION, MATCH_CONFIG_VERSION, MATCH_SCHEMA_VERSION } from '../shared/constants';
 import { sha256Hex, stableStringify } from '../shared/hash';
-import type { JobMatchResult, MatchAnalysis, NormalizedJob, UserProfile, Weights } from '../shared/schemas';
-import { JobMatchResultSchema, NormalizedJobSchema, UserProfileSchema } from '../shared/schemas';
+import type { ApplicationDocs, JobMatchResult, MatchAnalysis, NormalizedJob, UserProfile, Weights } from '../shared/schemas';
+import { FormDataSchema, type FormData, type AnswerEntry } from '../shared/forms';
+import { ApplicationDocsSchema, JobMatchResultSchema, NormalizedJobSchema, UserProfileSchema } from '../shared/schemas';
 import { DEFAULT_SETTINGS, type Settings } from '../shared/settings';
 import { computeMatch } from '../shared/matching';
 import type { AnalyzedRow } from '../shared/messages';
 import { getApplications } from './applications';
+import { getStoredFlags } from './flags';
+import { applyFlags, languageBlockers, makeFlags } from '../shared/flags';
 import { profileVersionOf } from '../shared/hash';
 
 const DB_NAME = 'jobmatch';
@@ -125,6 +128,39 @@ export async function saveProfile(raw: unknown): Promise<{ profile: UserProfile;
   return { profile, version };
 }
 
+// ---- source documents (CV text, cover-letter template, notes, rules) ----
+export async function getDocs(): Promise<ApplicationDocs> {
+  const { docs } = await chrome.storage.local.get('docs');
+  const p = ApplicationDocsSchema.safeParse(docs ?? {});
+  return p.success ? p.data : ApplicationDocsSchema.parse({});
+}
+export async function saveDocs(raw: unknown): Promise<ApplicationDocs> {
+  const docs = ApplicationDocsSchema.parse(raw);
+  await chrome.storage.local.set({ docs });
+  return docs;
+}
+
+// ---- application-form data (applicant details + answer bank) ----
+export async function getForm(): Promise<FormData> {
+  const { form } = await chrome.storage.local.get('form');
+  const p = FormDataSchema.safeParse(form ?? {});
+  return p.success ? p.data : FormDataSchema.parse({});
+}
+export async function saveForm(raw: unknown): Promise<FormData> {
+  const form = FormDataSchema.parse(raw);
+  await chrome.storage.local.set({ form });
+  return form;
+}
+const qKey = (q: string) => q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Append an answer; a previous AI draft for the same question is replaced, a hand-written (user) answer is never overwritten. */
+export async function addAnswer(question: string, answer: string, source: AnswerEntry['source']): Promise<AnswerEntry> {
+  const form = await getForm();
+  const existing = form.answers.find((a) => a.source === 'ai' && qKey(a.question) === qKey(question));
+  const entry: AnswerEntry = { id: existing?.id ?? `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, question: question.slice(0, 500), answer: answer.slice(0, 5000), source };
+  await saveForm({ ...form, answers: [...form.answers.filter((a) => a.id !== entry.id), entry] });
+  return entry;
+}
+
 /** Resolve a stored match record to {job, result}, recomputing the (deterministic) score if weights/config changed since it was saved. */
 async function resolveRec(r: MatchRec, settings: Settings, prof: { profile: UserProfile; version: string }, wh: string): Promise<{ job: NormalizedJob; result: JobMatchResult } | null> {
   const aKey = r.key.split(`|c${MATCH_CONFIG_VERSION}|`)[0]; // `${jobKey}|p…|a…`
@@ -148,6 +184,39 @@ export async function getLatestResolved(jobId: string, settings: Settings, prof:
   return null;
 }
 
+const normUrl = (u: string | null | undefined) => { if (!u) return ''; try { const x = new URL(u); return `${x.hostname.replace(/^www\./, '')}${x.pathname.replace(/\/+$/, '')}`.toLowerCase(); } catch { return ''; } };
+const normText = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * Alias lookup: the same posting analyzed under a different job id (e.g. the LinkedIn listing vs. the external
+ * company apply page). Matches by job/apply URL, else by normalized title + company.
+ */
+export async function findAliasResolved(
+  hint: { jobId: string; url: string | null; applyUrl: string | null; title: string | null; company: string | null },
+  settings: Settings, prof: { profile: UserProfile; version: string },
+): Promise<{ job: NormalizedJob; result: JobMatchResult } | null> {
+  const urls = new Set([normUrl(hint.url), normUrl(hint.applyUrl)].filter(Boolean));
+  const title = normText(hint.title); const company = normText(hint.company);
+  if (!urls.size && !(title && company)) return null;
+  const wh = await weightsHash(settings.weights);
+  const latest = new Map<string, MatchRec>();
+  for (const r of currentRecs((await tx('matches', 'readonly', (s) => s.getAll())) as MatchRec[], prof.version)) {
+    if (r.jobId === hint.jobId) continue;
+    const cur = latest.get(r.jobId); if (!cur || r.savedAt > cur.savedAt) latest.set(r.jobId, r);
+  }
+  const byUrl: MatchRec[] = []; const byTitle: MatchRec[] = [];
+  for (const r of [...latest.values()].sort((a, b) => b.savedAt.localeCompare(a.savedAt))) {
+    const aKey = r.key.split(`|c${MATCH_CONFIG_VERSION}|`)[0];
+    const jr = (await tx('jobs', 'readonly', (s) => s.get(aKey.split('|p')[0]))) as JobRec | undefined;
+    const p = jr && NormalizedJobSchema.safeParse(jr.job); if (!p?.success) continue;
+    const j = p.data;
+    if (urls.has(normUrl(j.source.url)) || urls.has(normUrl(j.source.applyUrl))) byUrl.push(r);
+    else if (title && company && normText(j.metadata.title) === title && normText(j.metadata.company) === company) byTitle.push(r);
+  }
+  for (const r of [...byUrl, ...byTitle]) { const x = await resolveRec(r, settings, prof, wh); if (x) return x; }
+  return null;
+}
+
 /** All analyzed jobs for the CURRENT profile, newest analysis first (scores always reflect the current weights). */
 export async function listAnalyzed(settings: Settings, prof: { profile: UserProfile; version: string }): Promise<AnalyzedRow[]> {
   const wh = await weightsHash(settings.weights);
@@ -155,12 +224,13 @@ export async function listAnalyzed(settings: Settings, prof: { profile: UserProf
   for (const r of currentRecs((await tx('matches', 'readonly', (s) => s.getAll())) as MatchRec[], prof.version)) {
     const cur = latest.get(r.jobId); if (!cur || r.savedAt > cur.savedAt) latest.set(r.jobId, r);
   }
-  const apps = await getApplications();
+  const apps = await getApplications(); const stored = await getStoredFlags();
   const rows: AnalyzedRow[] = [];
   for (const r of latest.values()) {
     const x = await resolveRec(r, settings, prof, wh); if (!x) continue;
     const app = apps[r.jobId];
-    rows.push({ jobId: r.jobId, job: x.job, result: x.result, analyzedAt: r.savedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null });
+    const flags = makeFlags(languageBlockers(x.job, prof.profile), stored[r.jobId]);
+    rows.push({ jobId: r.jobId, job: x.job, result: applyFlags(x.result, flags), analyzedAt: r.savedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null, flags });
   }
   return rows.sort((a, b) => b.analyzedAt.localeCompare(a.analyzedAt));
 }

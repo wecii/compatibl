@@ -1,4 +1,4 @@
-import type { BgPush, BgRequest, BgResponse, ConvoStep, JobStatus, StateInfo } from '../shared/messages';
+import type { BgPush, BgRequest, BgResponse, ConvoStep, JobStatus, StateInfo, TailorDoc, TailorOutcome } from '../shared/messages';
 import type { JobExtractionInput } from '../shared/schemas';
 import { hasEnoughContent } from '../shared/normalize';
 import { pickAdapter, type DetailJob, type JobCard, type SiteAdapter } from './adapters';
@@ -31,6 +31,8 @@ export class Controller {
   private bulk = { running: false, stop: false, collected: 0, total: 0, message: null as string | null };
   private detailKey: string | null = null;
   private lastUrl = '';
+  /** consecutive scans that found nothing; the rescan delay backs off so the script stays cheap on non-job pages (it now runs on every site). */
+  private idleScans = 0;
   private state: StateInfo | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private mo: MutationObserver | null = null;
@@ -57,7 +59,7 @@ export class Controller {
   stop() { this.mo?.disconnect(); this.io?.disconnect(); this.clearAll(); if (this.timer) clearTimeout(this.timer); }
 
   /** Debounced rescan for MutationObserver / navigation bursts. */
-  schedule() { if (this.timer) clearTimeout(this.timer); this.timer = setTimeout(() => { this.timer = null; void this.scan(); }, this.env.debounceMs ?? 250); }
+  schedule() { if (this.timer) clearTimeout(this.timer); this.timer = setTimeout(() => { this.timer = null; void this.scan(); }, (this.env.debounceMs ?? 250) * 2 ** Math.min(this.idleScans, 4)); }
 
   onPush(p: BgPush) {
     if (p.kind === 'status') this.setStatus(p.key, p.status);
@@ -78,7 +80,7 @@ export class Controller {
   async scan() {
     const url = this.env.getUrl();
     if (url.href !== this.lastUrl) { // SPA navigation → drop everything tied to the previous page
-      this.lastUrl = url.href;
+      this.lastUrl = url.href; this.idleScans = 0;
       this.panel?.destroy(); this.panel = null; this.titleBadge?.destroy(); this.titleBadge = null; this.detailKey = null;
       this.env.doc.querySelectorAll('[data-jm-badge],[data-jm-title-badge],[data-jm-panel],[data-jm-list]').forEach((n) => n.remove()); // also strips orphans from a previous run
       for (const b of this.badges.values()) b.destroy();
@@ -87,6 +89,8 @@ export class Controller {
     const adapter = pickAdapter(url);
     let cards: JobCard[] = []; let detail: DetailJob | null = null;
     try { cards = adapter.extractCards(this.env.doc, url); detail = adapter.extractDetail(this.env.doc, url); } catch { /* adapters must not throw; be defensive */ }
+
+    this.idleScans = cards.length || detail ? 0 : this.idleScans + 1;
 
     // listing cards
     const live = new Set<string>(); const fresh: JobCard[] = [];
@@ -274,6 +278,14 @@ export class Controller {
       openSettings: () => this.env.openSettings(),
       setApplied: (applied: boolean) => void this.env.send({ kind: 'setApplied', key, applied }),
       openJobs: () => void this.env.send({ kind: 'openJobs' }),
+      setFlag: (flag: 'language' | 'notCompatible', value: boolean | null) => void this.env.send({ kind: 'setFlag', key, flag, value }),
+      tailor: (doc: TailorDoc) => {
+        const panel = this.panel; if (!panel || panel.key !== key) return;
+        panel.setDoc(doc, { state: 'running' });
+        void this.env.send<TailorOutcome>({ kind: 'tailor', key, doc }).then(
+          (r) => panel.setDoc(doc, r.ok ? { state: 'done', outcome: r.data } : { state: 'error', message: r.error.message }),
+          (e) => panel.setDoc(doc, { state: 'error', message: (e as Error).message }));
+      },
     };
   }
   private analyze(key: string, priority: number, force = false) {

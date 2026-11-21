@@ -207,7 +207,7 @@ export const JobMatchResultSchema = z.object({
   rawScore: z.number().min(0).max(100).nullable(),
   capped: z.boolean(),
   confidence: z.number().min(0).max(1),
-  label: z.enum(['strong', 'good', 'partial', 'weak', 'blocked', 'insufficient']),
+  label: z.enum(['strong', 'good', 'partial', 'weak', 'blocked', 'incompatible', 'insufficient']),
   categories: z.object({
     technical: z.number().nullable(), experience: z.number().nullable(), responsibilities: z.number().nullable(),
     location: z.number().nullable(), language: z.number().nullable(),
@@ -225,3 +225,58 @@ export const JobMatchResultSchema = z.object({
   analyzedAt: z.string(),
 });
 export type JobMatchResult = z.infer<typeof JobMatchResultSchema>;
+
+// ---------------- Tailored documents (CV / cover letter per job) ----------------
+/** The user's fixed source documents + rules. Stored locally; sent to the AI CLI only when tailoring. */
+export const ApplicationDocsSchema = z.object({
+  /** Base CV as plain text/markdown. The ONLY source of facts besides `candidateNotes`. */
+  baseCv: z.string().max(40000).default(''),
+  /** Fixed cover-letter template (structure + tone are kept; content is tailored). */
+  coverLetterTemplate: z.string().max(20000).default(''),
+  /** Extra facts the CV does not state (e.g. "Go: used in production at X for 2 years"). Treated as true. */
+  candidateNotes: z.string().max(10000).default(''),
+  /** Extra user rules appended to the built-in rules (e.g. "never mention my current employer in the letter"). */
+  extraRules: z.string().max(5000).default(''),
+});
+export type ApplicationDocs = z.infer<typeof ApplicationDocsSchema>;
+export const emptyDocs = (): ApplicationDocs => ApplicationDocsSchema.parse({});
+
+/** What the scoring already established about this job; steers what to emphasize / which gaps to leave alone. */
+export const TailorContextSchema = z.object({
+  /** Skill-level matches: the CV may still lack the requirement's own wording/context (e.g. "Go" listed vs. "Go in production" asked). */
+  matched: z.array(z.object({ requirement: z.string().max(400), evidence: z.string().max(400) })).max(60),
+  partial: z.array(z.object({ requirement: z.string().max(400), evidence: z.string().max(400) })).max(60),
+  gaps: z.array(z.string().max(400)).max(60),
+  unknown: z.array(z.string().max(400)).max(60),
+  strengths: z.array(z.string().max(400)).max(20),
+});
+export type TailorContext = z.infer<typeof TailorContextSchema>;
+
+export const CvChangeSchema = z.object({
+  kind: z.enum(['reworded', 'keyword-aligned', 'soft-skill-added', 'reordered', 'emphasized']),
+  before: z.string().max(600).nullable(),
+  after: z.string().max(600),
+  /** The job requirement this change targets, if any. */
+  requirement: z.string().max(400).nullable(),
+  /** true = relies on an inference beyond the literal CV text; the user should verify it. */
+  needsReview: z.boolean(),
+});
+export type CvChange = z.infer<typeof CvChangeSchema>;
+
+export const TailoredCvAISchema = z.object({
+  /** The complete tailored CV in markdown. */
+  cvMarkdown: z.string().max(30000),
+  changes: z.array(CvChangeSchema).max(60),
+  /** Job requirements deliberately NOT claimed because neither the CV nor the notes support them. */
+  notClaimed: z.array(z.string().max(400)).max(40),
+});
+export type TailoredCvAI = z.infer<typeof TailoredCvAISchema>;
+
+export const TailoredCoverLetterAISchema = z.object({
+  /** The complete letter in markdown/plain text, ready to send. */
+  letter: z.string().max(12000),
+  /** The points chosen to be emphasized, each with where in the CV/notes it comes from. */
+  highlights: z.array(z.object({ point: z.string().max(400), source: z.string().max(400), requirement: z.string().max(400).nullable() })).max(12),
+  notClaimed: z.array(z.string().max(400)).max(40),
+});
+export type TailoredCoverLetterAI = z.infer<typeof TailoredCoverLetterAISchema>;

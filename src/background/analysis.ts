@@ -7,6 +7,8 @@ import { activeModel, type Settings } from '../shared/settings';
 import { HostError, type NativeClient } from './native';
 import * as store from './store';
 import { isApplied } from './applications';
+import { getStoredFlags } from './flags';
+import { applyFlags, languageBlockers, makeFlags } from '../shared/flags';
 
 interface Task {
   key: string; input: JobExtractionInput; priority: number; force: boolean;
@@ -52,6 +54,8 @@ export class AnalysisManager {
     finally { this.emitConvo(key, steps); void this.persistConvo(key); }
   }
 
+  private hint(key: string, input: JobExtractionInput) { return { jobId: key, url: input.url || null, applyUrl: input.applyUrl, title: input.title, company: input.company }; }
+
   /** Cached status only; never starts AI work. */
   async lookup(key: string, input: JobExtractionInput): Promise<JobStatus> {
     if (this.running.has(key)) return { state: 'analyzing', stage: 'matching' };
@@ -65,14 +69,17 @@ export class AnalysisManager {
         const aKey = store.analysisKey(key, hash, profile.version);
         const m = await store.getMatch(store.matchKey(aKey, wh));
         const job = await store.getJob(key, hash);
-        if (m && job) return { state: 'done', result: m, job, cached: true, applied: await isApplied(key) };
+        if (m && job) return this.done(key, job, m, true, profile);
         // weights changed only → recompute deterministically from stored AI analysis
         const an = job && (await store.getAnalysis(aKey));
         if (job && an) return this.finish(job, profile, an, settings, aKey, wh, true);
+        // content differs from what was analyzed (other source text, e.g. fetched/external apply page) → match by job id, then alias
+        const x = (await store.getLatestResolved(key, settings, profile)) ?? (await store.findAliasResolved(this.hint(key, input), settings, profile));
+        if (x) return this.done(key, x.job, x.result, true, profile);
       } else {
         // Job ids are unique per platform, so no title comparison (card and detail titles differ in whitespace/suffixes).
-        const x = await store.getLatestResolved(key, settings, profile);
-        if (x) return { state: 'done', result: x.result, job: x.job, cached: true, applied: await isApplied(key) };
+        const x = (await store.getLatestResolved(key, settings, profile)) ?? (await store.findAliasResolved(this.hint(key, input), settings, profile));
+        if (x) return this.done(key, x.job, x.result, true, profile);
         return { state: 'preliminary', reason: 'Only listing metadata is available. Open the job to analyze it.' };
       }
     } catch (e) { return { state: 'failed', code: 'INTERNAL', message: `Cache error: ${(e as Error).message}` }; }
@@ -125,7 +132,7 @@ export class AnalysisManager {
     const mKey = store.matchKey(aKey, wh);
     if (!t.force) {
       const m = await store.getMatch(mKey); const j = m && (await store.getJob(t.key, hash));
-      if (m && j) return { state: 'done', result: m, job: j, cached: true, applied: await isApplied(t.key) };
+      if (m && j) return this.done(t.key, j, m, true, profile);
     }
     this.convos.delete(t.key); // a new run starts a fresh conversation view
     // 1. normalise (only when content changed / forced)
@@ -154,6 +161,19 @@ export class AnalysisManager {
   private async finish(job: NormalizedJob, profile: { profile: UserProfile; version: string }, analysis: Parameters<typeof computeMatch>[2], settings: Settings, aKey: string, wh: string, cached: boolean): Promise<JobStatus> {
     const result: JobMatchResult = computeMatch(job, profile.profile, analysis, { weights: settings.weights, profileVersion: profile.version });
     await store.putMatch(store.matchKey(aKey, wh), wh, result);
-    return { state: 'done', result, job, cached, applied: await isApplied(job.id) };
+    return this.done(job.id, job, result, cached, profile);
+  }
+
+  /** The one place a finished status is built: stored result + the user's flags (language / NotCompatibl) + applied. */
+  private async done(key: string, job: NormalizedJob, result: JobMatchResult, cached: boolean, profile: { profile: UserProfile }): Promise<JobStatus> {
+    const flags = makeFlags(languageBlockers(job, profile.profile), (await getStoredFlags())[key]);
+    return { state: 'done', result: applyFlags(result, flags), job, cached, applied: await isApplied(key), flags };
+  }
+
+  /** Re-emit the finished status of a job after one of its flags changed (no AI, no re-analysis). */
+  async refresh(key: string) {
+    const { settings, profile } = await this.getCtx(); if (!profile) return;
+    const x = await store.getLatestResolved(key, settings, profile);
+    if (x) this.emit(key, await this.done(key, x.job, x.result, true, profile));
   }
 }

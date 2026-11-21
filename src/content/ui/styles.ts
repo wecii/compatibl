@@ -10,7 +10,7 @@ export const CSS = `
 .badge:hover,.badge:focus-visible{border-color:var(--ac);outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--ac) 30%,transparent)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--mut)}
 .s-strong .dot{background:var(--s-strong)}.s-good .dot{background:var(--s-good)}.s-partial .dot{background:var(--s-partial)}
-.s-weak .dot{background:var(--s-weak)}.s-blocked .dot{background:var(--s-blocked)}.s-failed .dot{background:var(--bad)}
+.s-weak .dot{background:var(--s-weak)}.s-blocked .dot,.s-incompatible .dot{background:var(--s-blocked)}.s-failed .dot{background:var(--bad)}
 .s-analyzing .dot,.s-queued .dot{background:var(--ac);animation:p 1s infinite}@keyframes p{50%{opacity:.25}}
 .pop{position:absolute;z-index:2147483000;width:340px;max-width:92vw;background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;
   box-shadow:0 12px 32px rgba(16,24,40,.22)}
@@ -25,7 +25,7 @@ export const CSS = `
 h3{margin:0 0 2px;font-size:14px}h4{margin:14px 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
 .score{display:flex;align-items:baseline;gap:8px}.num{font-size:34px;font-weight:700}.lab{font-weight:600}
 .s-strong .num,.s-strong .lab{color:var(--s-strong)}.s-good .num,.s-good .lab{color:var(--s-good)}.s-partial .num,.s-partial .lab{color:var(--s-partial)}
-.s-weak .num{color:var(--s-weak)}.s-blocked .num,.s-blocked .lab{color:var(--s-blocked)}
+.s-weak .num{color:var(--s-weak)}.s-blocked .num,.s-blocked .lab,.s-incompatible .num,.s-incompatible .lab{color:var(--s-blocked)}
 .mut{color:var(--mut);font-size:12px}
 .bar{display:grid;grid-template-columns:110px 1fr 38px;gap:8px;align-items:center;margin:3px 0}
 .track{height:6px;border-radius:3px;background:var(--card);overflow:hidden}.fill{height:100%;background:var(--ac)}

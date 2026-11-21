@@ -12,7 +12,7 @@ button{cursor:pointer;font-weight:600}button.pri{background:var(--ac);border-col
 table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--bd);border-radius:12px;overflow:hidden}
 th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--bd);vertical-align:top}th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);background:var(--card);white-space:nowrap}
 th button{all:unset;cursor:pointer;font-weight:700}tr.row:hover td{background:color-mix(in srgb,var(--ac) 5%,var(--card))}
-.score{font-size:18px;font-weight:700}.s-strong{color:var(--good)}.s-good{color:#3b7a1c}.s-partial{color:var(--warn)}.s-weak{color:var(--mut)}.s-blocked{color:var(--bad)}
+.score{font-size:18px;font-weight:700}.s-strong{color:var(--good)}.s-good{color:#3b7a1c}.s-partial{color:var(--warn)}.s-weak{color:var(--mut)}.s-blocked,.s-incompatible{color:var(--bad)}
 a.title{font-weight:600;color:var(--fg);text-decoration:none}a.title:hover{color:var(--ac);text-decoration:underline}
 .chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border-radius:999px;background:var(--bg);border:1px solid var(--bd);font-size:12px}
 .chip.ok{color:var(--good)}.chip.part{color:var(--warn)}.chip.gap{color:var(--bad)}

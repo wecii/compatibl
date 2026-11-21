@@ -177,14 +177,7 @@ export function computeMatch(job: NormalizedJob, profile: UserProfile, analysis:
   const langItems: { s: number | null; w: number }[] = [];
   const langOutcomes: ReqOutcome[] = [];
   for (const lr of job.requirements.languages) {
-    const have = profile.languages.find((l) => normSkill(l.language) === normSkill(lr.language));
-    let status: Status; let evidence: string | null;
-    if (!have) { status = profile.languages.length ? 'gap' : 'insufficient'; evidence = profile.languages.length ? `"${lr.language}" not in profile` : null; }
-    else {
-      const need = langRank(lr.level); const got = langRank(have.level);
-      if (need == null || got == null) { status = 'match'; evidence = `Profile: ${have.language} (${have.level})`; }
-      else { status = got >= need ? 'match' : got === need - 1 ? 'partial' : 'gap'; evidence = `Profile ${have.level} vs required ${lr.level}`; }
-    }
+    const { status, evidence } = languageStatus(lr, profile);
     langOutcomes.push({ text: `${lr.language}${lr.level ? ` (${lr.level})` : ''}`, status, source: 'deterministic', evidence, importance: lr.required ? 'must' : 'nice' });
     langItems.push({ s: STATUS_SCORE[status], w: lr.required ? 2 : 1 });
   }
@@ -236,6 +229,14 @@ export function computeMatch(job: NormalizedJob, profile: UserProfile, analysis:
     weightsUsed, matchedRequirements: matched, missingRequirements: missing, partialMatches: partial, insufficientInfo: insufficient,
     hardConstraintViolations: violations, strengths, concerns, explanation: parts.join(' '), outcomes: allOut, analyzedAt: (opts.now ?? new Date()).toISOString(),
   };
+}
+/** Does the profile cover one language requirement? (shared by the score and by the "requires a language I don't speak" flag) */
+export function languageStatus(lr: { language: string; level: string | null }, profile: UserProfile): { status: Status; evidence: string | null } {
+  const have = profile.languages.find((l) => normSkill(l.language) === normSkill(lr.language));
+  if (!have) return profile.languages.length ? { status: 'gap', evidence: `"${lr.language}" not in profile` } : { status: 'insufficient', evidence: null };
+  const need = langRank(lr.level); const got = langRank(have.level);
+  if (need == null || got == null) return { status: 'match', evidence: `Profile: ${have.language} (${have.level})` };
+  return { status: got >= need ? 'match' : got === need - 1 ? 'partial' : 'gap', evidence: `Profile ${have.level} vs required ${lr.level}` };
 }
 const pct = (n: number | null) => (n == null ? null : round(n * 100));
 

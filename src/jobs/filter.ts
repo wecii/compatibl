@@ -13,9 +13,13 @@ export interface Filters {
   seniority: string;
   employmentType: string;
   violations: 'all' | 'with' | 'without';
+  /** language flag: requires a language I don't speak */
+  language: 'all' | 'requires' | 'none';
+  /** NotCompatibl flag */
+  notCompatible: 'all' | 'only' | 'hide';
   analyzedWithin: 'all' | '1' | '7' | '30';
 }
-export const EMPTY_FILTERS: Filters = { q: '', applied: 'all', minScore: 0, label: '', workModel: '', platform: '', company: '', country: '', city: '', seniority: '', employmentType: '', violations: 'all', analyzedWithin: 'all' };
+export const EMPTY_FILTERS: Filters = { q: '', applied: 'all', minScore: 0, label: '', workModel: '', platform: '', company: '', country: '', city: '', seniority: '', employmentType: '', violations: 'all', language: 'all', notCompatible: 'all', analyzedWithin: 'all' };
 
 export type SortKey = 'recent' | 'score' | 'title' | 'company';
 const eq = (a: string | null | undefined, b: string) => !b || (a ?? '').toLowerCase() === b.toLowerCase();
@@ -39,6 +43,10 @@ export function applyFilters(rows: AnalyzedRow[], f: Filters, now = Date.now()):
     if (!eq(j.location.country, f.country) || !eq(j.location.city, f.city) || !eq(j.metadata.seniority, f.seniority) || !eq(j.metadata.employmentType, f.employmentType)) return false;
     if (f.violations === 'with' && r.result.hardConstraintViolations.length === 0) return false;
     if (f.violations === 'without' && r.result.hardConstraintViolations.length > 0) return false;
+    if (f.language === 'requires' && !r.flags.language.active) return false;
+    if (f.language === 'none' && r.flags.language.active) return false;
+    if (f.notCompatible === 'only' && !r.flags.notCompatible) return false;
+    if (f.notCompatible === 'hide' && r.flags.notCompatible) return false;
     if (now - Date.parse(r.analyzedAt) > maxAge) return false;
     return !q || q.split(/\s+/).every((t) => searchText(r).includes(t));
   });

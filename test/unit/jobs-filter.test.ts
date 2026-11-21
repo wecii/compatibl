@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_FILTERS, applyFilters, distinct, sortRows } from '../../src/jobs/filter';
 import type { AnalyzedRow } from '../../src/shared/messages';
 
-const row = (id: string, o: { title: string; company?: string; score: number | null; label?: string; applied?: boolean; at: string; wm?: string; country?: string; viol?: string[]; skills?: string[]; platform?: string }): AnalyzedRow => ({
-  jobId: id, analyzedAt: o.at, applied: !!o.applied, appliedAt: o.applied ? o.at : null,
+const row = (id: string, o: { title: string; company?: string; score: number | null; label?: string; applied?: boolean; at: string; wm?: string; country?: string; viol?: string[]; skills?: string[]; platform?: string; lang?: boolean; nc?: boolean }): AnalyzedRow => ({
+  jobId: id, analyzedAt: o.at, applied: !!o.applied, appliedAt: o.applied ? o.at : null, flags: { language: { detected: o.lang ? ['German (B2)'] : [], override: null, active: !!o.lang }, notCompatible: !!o.nc },
   job: { id, metadata: { title: o.title, company: o.company ?? 'Acme', seniority: 'Senior', employmentType: 'Full-time', descriptionLanguage: 'en' }, location: { country: o.country ?? 'Germany', city: 'Berlin', workModel: (o.wm ?? 'hybrid') as never, remoteRestrictions: [] },
     requirements: { mustHave: (o.skills ?? []).map((s) => ({ text: s, skills: [s], kind: 'skill', explicit: true, evidence: null })), niceToHave: [], languages: [], experience: [] }, responsibilities: [], source: { platform: o.platform ?? 'linkedin', url: 'u', applyUrl: null, extractedAt: '', contentHash: '' } } as never,
   result: { overallScore: o.score, label: o.label ?? 'good', hardConstraintViolations: o.viol ?? [], explanation: '' } as never,
@@ -45,5 +45,11 @@ describe('jobs page filters', () => {
   });
   it('distinct values for dropdowns skip unknown', () => {
     expect(distinct(rows, (r) => r.job.location.workModel)).toEqual(['hybrid', 'remote']);
+  });
+  it('filters by the language and NotCompatibl flags', () => {
+    const r = [row('l', { title: 'A', score: 90, at: '2026-11-18T10:00:00Z', lang: true }), row('n', { title: 'B', score: 80, at: '2026-11-18T10:00:00Z', nc: true }), row('ok', { title: 'C', score: 70, at: '2026-11-18T10:00:00Z' })];
+    const ids = (f: Partial<typeof EMPTY_FILTERS>) => applyFilters(r, { ...EMPTY_FILTERS, ...f }, Date.parse('2026-11-19T00:00:00Z')).map((x) => x.jobId);
+    expect(ids({ language: 'requires' })).toEqual(['l']); expect(ids({ language: 'none' })).toEqual(['n', 'ok']);
+    expect(ids({ notCompatible: 'only' })).toEqual(['n']); expect(ids({ notCompatible: 'hide' })).toEqual(['l', 'ok']);
   });
 });

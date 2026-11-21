@@ -1,11 +1,12 @@
 import type { z } from 'zod';
 import type { ProviderInfo, Request, Trace, Usage } from '../../shared/protocol';
-import { JobNormalizationAISchema, MatchAnalysisSchema, ResumeParseAISchema } from '../../shared/schemas';
+import { JobNormalizationAISchema, MatchAnalysisSchema, ResumeParseAISchema, TailoredCoverLetterAISchema, TailoredCvAISchema } from '../../shared/schemas';
 import { HostError } from '../common';
 import type { HostConfig } from '../config';
-import { analyzeMatchPrompt, normalizeJobPrompt, parseResumePrompt } from '../prompts';
+import { answerQuestionsPrompt, analyzeMatchPrompt, normalizeJobPrompt, parseResumePrompt, tailorCoverLetterPrompt, tailorCvPrompt } from '../prompts';
 import { ClaudeProvider } from './claude';
 import { CodexProvider } from './codex';
+import { FormAnswersAISchema } from '../../shared/forms';
 import { strictParse, toJsonSchema } from './schema';
 import type { AIProvider, Task } from './types';
 
@@ -19,6 +20,8 @@ export async function discoverAll(p: Record<string, AIProvider>): Promise<Provid
 
 const SCHEMAS: Record<Task, z.ZodType> = {
   normalizeJob: JobNormalizationAISchema, analyzeMatch: MatchAnalysisSchema, parseResume: ResumeParseAISchema,
+  tailorCv: TailoredCvAISchema, tailorCoverLetter: TailoredCoverLetterAISchema,
+  answerQuestions: FormAnswersAISchema,
 };
 
 type AiRequest = Extract<Request, { type: Task }>;
@@ -29,7 +32,10 @@ const cap = (t: string) => (t.length > CAP ? `${t.slice(0, CAP)}\n…[truncated 
 /** Run an AI task; returns strictly validated output plus the exact exchange (for the UI's "conversation" view). */
 export async function runTaskTraced(provider: AIProvider, req: AiRequest, signal: AbortSignal, onStart?: (prompt: string) => void): Promise<{ data: unknown; trace: Trace }> {
   const prompt = req.type === 'normalizeJob' ? normalizeJobPrompt(req.input)
-    : req.type === 'analyzeMatch' ? analyzeMatchPrompt(req.job, req.profile) : parseResumePrompt(req.text);
+    : req.type === 'analyzeMatch' ? analyzeMatchPrompt(req.job, req.profile)
+    : req.type === 'tailorCv' ? tailorCvPrompt(req)
+    : req.type === 'tailorCoverLetter' ? tailorCoverLetterPrompt(req)
+    : req.type === 'answerQuestions' ? answerQuestionsPrompt(req) : parseResumePrompt(req.text);
   const schema = SCHEMAS[req.type];
   onStart?.(cap(prompt));
   const t0 = Date.now(); let usage: Usage | null = null;

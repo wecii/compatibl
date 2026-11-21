@@ -7,7 +7,7 @@ async function send<T>(req: BgRequest): Promise<T> {
   if (!r.ok) throw new Error(r.error.message);
   return r.data;
 }
-const LABEL: Record<string, string> = { strong: 'Strong', good: 'Good', partial: 'Partial', weak: 'Weak', blocked: 'Blocked', insufficient: 'Insufficient info' };
+const LABEL: Record<string, string> = { strong: 'Strong', good: 'Good', partial: 'Partial', weak: 'Weak', blocked: 'Blocked', incompatible: 'Not compatible', insufficient: 'Insufficient info' };
 const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—');
 const loc = (r: AnalyzedRow) => [r.job.location.city, r.job.location.country].filter(Boolean).join(', ') || '—';
 const salary = (r: AnalyzedRow) => { const c = r.job.compensation; return c.minimum != null || c.maximum != null ? `${c.minimum ?? '?'}–${c.maximum ?? '?'} ${c.currency ?? ''}${c.period ? ` / ${c.period}` : ''}`.trim() : '—'; };
@@ -30,6 +30,9 @@ export function App() {
     workModel: distinct(rows ?? [], (r) => r.job.location.workModel),
   }), [rows]);
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setF((x) => ({ ...x, [k]: v }));
+  const setFlag = async (r: AnalyzedRow, flag: 'language' | 'notCompatible', value: boolean | null) => {
+    try { await send({ kind: 'setFlag', key: r.jobId, flag, value }); load(); } catch (e) { setErr(String((e as Error).message)); }
+  };
   const toggleApplied = async (r: AnalyzedRow) => {
     const applied = !r.applied;
     setRows((all) => (all ?? []).map((x) => (x.jobId === r.jobId ? { ...x, applied, appliedAt: applied ? new Date().toISOString() : null } : x)));
@@ -62,6 +65,8 @@ export function App() {
         <Sel k="seniority" label="Seniority" values={opts.seniority} />
         <Sel k="employmentType" label="Employment type" values={opts.employmentType} />
         <label>Hard constraints<select value={f.violations} onChange={(e) => set('violations', e.target.value as Filters['violations'])}><option value="all">Any</option><option value="without">No violations</option><option value="with">With violations</option></select></label>
+        <label>Language<select value={f.language} onChange={(e) => set('language', e.target.value as Filters['language'])}><option value="all">Any</option><option value="none">No language blocker</option><option value="requires">Requires a language I lack</option></select></label>
+        <label>NotCompatibl<select value={f.notCompatible} onChange={(e) => set('notCompatible', e.target.value as Filters['notCompatible'])}><option value="all">Show all</option><option value="hide">Hide not compatible</option><option value="only">Only not compatible</option></select></label>
         <label>Analyzed<select value={f.analyzedWithin} onChange={(e) => set('analyzedWithin', e.target.value as Filters['analyzedWithin'])}><option value="all">Any time</option><option value="1">Last 24 h</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
       </section>
       <div className="tools">
@@ -73,7 +78,7 @@ export function App() {
         <table>
           <thead><tr>
             <th>{sortBtn('score', 'Score')}</th><th>{sortBtn('title', 'Job')}</th><th>{sortBtn('company', 'Company')}</th><th>Location</th><th>Work</th><th>Level</th><th>Salary</th>
-            <th>Source</th><th>{sortBtn('recent', 'Analyzed')}</th><th>Applied</th><th aria-label="Details" />
+            <th>Source</th><th>{sortBtn('recent', 'Analyzed')}</th><th>Applied</th><th>Flags</th><th aria-label="Details" />
           </tr></thead>
           <tbody>
             {shown.map((r) => {
@@ -89,9 +94,12 @@ export function App() {
                     <td>{fmtDate(r.analyzedAt)}</td>
                     <td><label><input type="checkbox" checked={r.applied} onChange={() => toggleApplied(r)} aria-label={`Applied to ${r.job.metadata.title}`} /> <span className={r.applied ? 'applied' : 'mut'}>{r.applied ? 'Applied' : 'Not applied'}</span></label>
                       {r.applied && <div className="mut">{fmtDate(r.appliedAt)}</div>}</td>
+                    <td>
+                      <label title={r.flags.language.detected.length ? `Detected: ${r.flags.language.detected.join(', ')}` : 'Nothing detected in the posting'}><input type="checkbox" checked={r.flags.language.active} onChange={(e) => setFlag(r, 'language', e.target.checked === r.flags.language.detected.length > 0 ? null : e.target.checked)} aria-label={`Requires a language I do not speak: ${r.job.metadata.title}`} /> <span className={r.flags.language.active ? 'applied' : 'mut'}>Language{r.flags.language.detected.length ? `: ${r.flags.language.detected.join(', ')}` : ''}</span></label>
+                      <div><label><input type="checkbox" checked={r.flags.notCompatible} onChange={(e) => setFlag(r, 'notCompatible', e.target.checked)} aria-label={`Not compatible: ${r.job.metadata.title}`} /> <span className={r.flags.notCompatible ? 'applied' : 'mut'}>NotCompatibl</span></label></div></td>
                     <td><button aria-expanded={isOpen} onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(r.jobId)) n.delete(r.jobId); else n.add(r.jobId); return n; })}>{isOpen ? 'Hide' : 'Details'}</button></td>
                   </tr>
-                  {isOpen && <tr className="detail"><td colSpan={11}><Detail r={r} /></td></tr>}
+                  {isOpen && <tr className="detail"><td colSpan={12}><Detail r={r} /></td></tr>}
                 </Fragment>);
             })}
           </tbody>

@@ -3,6 +3,9 @@ import { extractJsonLdJob, findJobPostings } from './jsonld';
 import { abs, contentKey, emptyInput, first, htmlToText, inferWorkModel, stableKey, stripFragment, text } from './util';
 
 const JOBISH_URL = /\/(jobs?|careers?|positions?|openings?|vacanc(?:y|ies)|postings?)\/[^/?#]{3,}/i;
+const UUID_TAIL = /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/?$/i;
+/** Job-looking link path. Boards that use bare UUID paths (Ashby: /<org>/<uuid>) are only trusted on their own host: UUID links elsewhere are rarely jobs. */
+const isJobHref = (path: string, url: URL) => JOBISH_URL.test(path) || (/(^|\.)ashbyhq\.com$/.test(url.hostname) && UUID_TAIL.test(path));
 const JOBISH_PAGE = /\b(job|career|position|vacanc|opening|hiring|apply)/i;
 const SECTION_WORDS = /\b(responsibilit|requirements?|qualifications?|what you('|’)ll|about the (role|job|team)|benefits|nice to have|who you are)/gi;
 
@@ -21,6 +24,30 @@ function microdata(doc: Document, url: URL) {
   input.description = htmlToText(prop('description'));
   input.applyUrl = abs(prop('url')?.getAttribute('href') ?? prop('url')?.getAttribute('content'), url);
   return input.title && input.description.length >= 50 ? input : null;
+}
+
+/**
+ * Some sites put only a teaser in JSON-LD while the full posting is in the DOM. Starting from the text node where the teaser
+ * begins, walk up to the first ancestor holding substantially more text; that is the real description block.
+ */
+function fullerDescription(doc: Document, teaser: string, title: string | null): string | null {
+  const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const needle = squash(teaser).slice(0, 30);
+  const t = squash(title ?? '');
+  if (!doc.body || (needle.length < 30 && t.length < 6)) return null;
+  // anchor 1: where the teaser text starts in the DOM; anchor 2 (teaser is often just a meta blurb): the posting title
+  const find = (match: (s: string) => boolean): HTMLElement | null => {
+    const w = doc.createTreeWalker(doc.body, 4 /* NodeFilter.SHOW_TEXT */); let node: Node | null;
+    while ((node = w.nextNode())) { const v = squash(node.nodeValue ?? ''); if (v && match(v) && !(node.parentElement?.closest('script,style,nav,header'))) return node.parentElement; }
+    return null;
+  };
+  const start = (needle.length >= 30 ? find((v) => v.includes(needle)) : null) ?? (t.length >= 6 ? find((v) => v === t) : null);
+  const want = Math.max(1200, teaser.length * 3);
+  for (let el = start; el && el !== doc.body; el = el.parentElement) {
+    const n = (el.textContent ?? '').length;
+    if (n >= want) return n <= 20000 ? htmlToText(el) : null;
+  }
+  return null;
 }
 
 function semantic(doc: Document, url: URL): { input: ReturnType<typeof emptyInput>; h1: HTMLElement } | null {
@@ -52,6 +79,7 @@ export const generic: SiteAdapter = {
     try {
       const ld = extractJsonLdJob(doc, url, 'generic');
       if (ld && ld.title && ld.description.length >= 50) {
+        if (ld.description.length < 700) { const full = fullerDescription(doc, ld.description, ld.title); if (full && full.length > ld.description.length * 1.5) ld.description = full; }
         ld.url = url.toString();
         ld.applyUrl = ld.applyUrl ?? url.toString();
         return { key: stableKey('generic', ld.jobKey, url.toString()), input: ld, anchor: first(doc, ['h1']) };
@@ -69,21 +97,24 @@ export const generic: SiteAdapter = {
       const links = [...doc.querySelectorAll<HTMLAnchorElement>('a[href]')].filter((a) => {
         const h = a.getAttribute('href') ?? '';
         const t = text(a) ?? '';
-        if (!JOBISH_URL.test(h.split('?')[0]) || t.length < 5 || t.length > 160) return false;
+        if (!isJobHref(h.split('?')[0], url) || t.length < 5 || t.length > 160) return false;
         const u = abs(h, url);
         return !!u && new URL(u).origin === url.origin;
       });
       // group by parent-of-container + tag so only repeated structures count
       const groups = new Map<Element, { a: HTMLAnchorElement; row: HTMLElement }[]>();
       for (const a of links) {
-        const row = a.closest<HTMLElement>('li, article, tr, div[class*="job" i], div[class*="card" i], div[class*="opening" i]');
+        // a link that wraps its own heading IS the card (Ashby, many Next.js boards); otherwise the nearest repeated container
+        const row = a.querySelector('h1,h2,h3,h4,h5') ? a : a.closest<HTMLElement>('li, article, tr, div[class*="job" i], div[class*="card" i], div[class*="opening" i]');
         const parent = row?.parentElement;
         if (!row || !parent) continue;
         (groups.get(parent) ?? groups.set(parent, []).get(parent)!).push({ a, row });
       }
       let best: { a: HTMLAnchorElement; row: HTMLElement }[] = [];
       for (const g of groups.values()) { const uniq = new Set(g.map((x) => x.row)); if (uniq.size >= 3 && uniq.size > new Set(best.map((x) => x.row)).size) best = g; }
-      if (best.length < 3) return [];
+      // Ashby groups postings per department (one list per parent): take every group on its own host
+      if (/(^|\.)ashbyhq\.com$/.test(url.hostname)) best = [...groups.values()].flat();
+      if (best.length < (/(^|\.)ashbyhq\.com$/.test(url.hostname) ? 1 : 3)) return [];
       const out = new Map<string, JobCard>();
       for (const { a, row } of best) {
         const href = abs(a.getAttribute('href'), url)!;

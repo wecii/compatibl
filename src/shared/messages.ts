@@ -1,12 +1,14 @@
 import type { ProviderInfo, ErrorCode, Usage } from './protocol';
-import type { JobExtractionInput, JobMatchResult, NormalizedJob, UserProfile } from './schemas';
+import type { ApplicationDocs, CvChange, JobExtractionInput, JobMatchResult, NormalizedJob, UserProfile } from './schemas';
+import type { JobFlags } from './flags';
+import type { FormData, FormQuestion } from './forms';
 import type { Settings } from './settings';
 
 export type JobStatus =
   | { state: 'not-analyzed' }
   | { state: 'queued' }
   | { state: 'analyzing'; stage: 'normalizing' | 'matching' }
-  | { state: 'done'; result: JobMatchResult; job: NormalizedJob; cached: boolean; applied: boolean }
+  | { state: 'done'; result: JobMatchResult; job: NormalizedJob; cached: boolean; applied: boolean; flags: JobFlags }
   | { state: 'preliminary'; reason: string } // only listing metadata is available
   | { state: 'failed'; code: ErrorCode | 'NO_PROFILE' | 'PRIVACY_NOT_ACKNOWLEDGED'; message: string }
   | { state: 'no-profile' };
@@ -25,7 +27,7 @@ export interface ConvoStep {
 }
 
 /** One row of the "Analyzed jobs" page. */
-export interface AnalyzedRow { jobId: string; job: NormalizedJob; result: JobMatchResult; analyzedAt: string; applied: boolean; appliedAt: string | null }
+export interface AnalyzedRow { jobId: string; job: NormalizedJob; result: JobMatchResult; analyzedAt: string; applied: boolean; appliedAt: string | null; flags: JobFlags }
 
 /** Messages sent to the background service worker (content scripts + options page). */
 export type BgRequest =
@@ -47,7 +49,35 @@ export type BgRequest =
   /** Analyzed jobs (current profile), newest analysis first. Extension pages only. */
   | { kind: 'listJobs' }
   | { kind: 'setApplied'; key: string; applied: boolean }
-  | { kind: 'openJobs' };
+  /** Per-job flags: language (true/false = override, null = automatic) and notCompatible (true = set). */
+  | { kind: 'setFlag'; key: string; flag: 'language' | 'notCompatible'; value: boolean | null }
+  | { kind: 'openJobs' }
+  /** Source CV / cover-letter template / notes / rules. Extension pages only. */
+  | { kind: 'getDocs' }
+  | { kind: 'saveDocs'; docs: ApplicationDocs }
+  /** Generate a job-specific CV or cover letter from the stored docs + the job's analysis, and write it to disk via the host. */
+  | { kind: 'tailor'; key: string; doc: TailorDoc }
+  /** Applicant details + answer bank. Extension pages only. */
+  | { kind: 'getForm' }
+  | { kind: 'saveForm'; form: FormData }
+  /** Draft answers to common application questions from the CV (extension pages only); the user reviews them before saving. */
+  | { kind: 'draftAnswers' }
+  /** Answer open-ended questions: answer bank first (AI picks the match), else an AI draft from the CV. The tab's URL/title identify the job. */
+  | { kind: 'formAnswers'; questions: FormQuestion[] }
+  /** The user kept an AI draft: remember it in the answer bank. */
+  | { kind: 'saveAnswer'; question: string; answer: string };
+
+export type TailorDoc = 'cv' | 'coverLetter';
+export interface TailorOutcome {
+  doc: TailorDoc; dir: string; files: string[];
+  /** PDF page count (null = no PDF) and why the PDF is missing, if it is. */
+  pages: number | null; pdfError: string | null;
+  /** CV only: every edit, flagged when it needs the user's verification. */
+  changes: CvChange[];
+  /** Cover letter only: the points that were emphasized. */
+  highlights: string[];
+  notClaimed: string[];
+}
 
 export interface StateInfo {
   settings: Settings;

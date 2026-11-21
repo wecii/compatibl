@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PROTOCOL_VERSION, PROVIDER_IDS } from './constants';
-import { JobExtractionInputSchema, JobNormalizationAISchema, MatchAnalysisSchema, NormalizedJobSchema, ResumeParseAISchema, UserProfileSchema } from './schemas';
+import { AnswerEntrySchema, ApplicantSchema, FormAnswersAISchema, FormQuestionSchema } from './forms';
+import { ApplicationDocsSchema, JobExtractionInputSchema, JobNormalizationAISchema, MatchAnalysisSchema, NormalizedJobSchema, ResumeParseAISchema, TailorContextSchema, TailoredCoverLetterAISchema, TailoredCvAISchema, UserProfileSchema } from './schemas';
 
 export const ProviderIdSchema = z.enum(PROVIDER_IDS);
 
@@ -15,6 +16,19 @@ export const RequestSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('normalizeJob'), ...providerOpts, input: JobExtractionInputSchema }),
   z.object({ ...base, type: z.literal('analyzeMatch'), ...providerOpts, job: NormalizedJobSchema, profile: UserProfileSchema }),
   z.object({ ...base, type: z.literal('parseResume'), ...providerOpts, text: z.string().min(20).max(60000) }),
+  z.object({ ...base, type: z.literal('tailorCv'), ...providerOpts, job: NormalizedJobSchema, profile: UserProfileSchema, context: TailorContextSchema, docs: ApplicationDocsSchema }),
+  z.object({
+    ...base, type: z.literal('answerQuestions'), ...providerOpts,
+    questions: z.array(FormQuestionSchema).min(1).max(30),
+    bank: z.array(AnswerEntrySchema).max(200),
+    /** The analyzed job when the application page could be resolved to one; otherwise null and only the hint is known. */
+    job: NormalizedJobSchema.nullable(),
+    hint: z.object({ title: z.string().max(300).nullable(), company: z.string().max(200).nullable() }),
+    strengths: z.array(z.string().max(400)).max(20),
+    docs: ApplicationDocsSchema,
+    applicant: ApplicantSchema,
+  }),
+  z.object({ ...base, type: z.literal('tailorCoverLetter'), ...providerOpts, job: NormalizedJobSchema, profile: UserProfileSchema, context: TailorContextSchema, docs: ApplicationDocsSchema }),
 ]);
 export type Request = z.infer<typeof RequestSchema>;
 
@@ -34,7 +48,13 @@ export type ResponseData =
   | { type: 'normalizeJob'; result: z.infer<typeof JobNormalizationAISchema>; provider: string; trace?: Trace }
   | { type: 'analyzeMatch'; result: z.infer<typeof MatchAnalysisSchema>; provider: string; trace?: Trace }
   | { type: 'parseResume'; result: z.infer<typeof ResumeParseAISchema>; provider: string; trace?: Trace }
+  | { type: 'tailorCv'; result: z.infer<typeof TailoredCvAISchema>; provider: string; trace?: Trace; saved: SavedFiles }
+  | { type: 'tailorCoverLetter'; result: z.infer<typeof TailoredCoverLetterAISchema>; provider: string; trace?: Trace; saved: SavedFiles }
+  | { type: 'answerQuestions'; result: z.infer<typeof FormAnswersAISchema>; provider: string; trace?: Trace }
   | { type: 'cancel'; cancelled: boolean };
+
+/** Where the host wrote a generated document (absolute paths on the user's machine). */
+export interface SavedFiles { dir: string; files: string[]; /** page count of the generated PDF (null when no PDF was produced) */ pages: number | null; pdfError: string | null }
 
 export type Response =
   | { v: 1; id: string; ok: true; data: ResponseData }

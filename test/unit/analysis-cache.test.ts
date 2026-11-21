@@ -19,6 +19,11 @@ const jobAi: JobNormalizationAI = {
 };
 const an: MatchAnalysis = { requirementAssessments: [], responsibilityAlignment: { score: null, rationale: '' }, strengths: ['x'], concerns: [], confidence: 0.7 };
 
+function mkNativeWith(jobOut: JobNormalizationAI) {
+  const calls: string[] = [];
+  const native: any = { request: vi.fn(async (r: any) => { calls.push(r.type); if (r.type === 'normalizeJob') return { type: 'normalizeJob', result: jobOut }; if (r.type === 'analyzeMatch') return { type: 'analyzeMatch', result: an }; throw new Error('x'); }), cancel: vi.fn() };
+  return { native, calls };
+}
 function mkNative() {
   const calls: string[] = [];
   const native: any = {
@@ -61,7 +66,7 @@ describe('analysis pipeline + cache', () => {
   it('content change invalidates; weights change recomputes without AI', async () => {
     const h = await harness();
     h.m.enqueue('x:1', input, 5, false, 'r1'); await h.done();
-    expect((await h.m.lookup('x:1', { ...input, description: input.description + ' New requirement: Rust.' })).state).toBe('not-analyzed');
+    expect((await h.m.lookup('x:1', { ...input, description: input.description + ' New requirement: Rust.' })).state).toBe('done'); // same job id → previous analysis still shown (text extracted differently per source)
     await store.saveSettings({ weights: { technical: 1, experience: 0, responsibilities: 0, location: 0, language: 0 } });
     const s = await h.m.lookup('x:1', input);
     expect(s.state).toBe('done'); expect(h.calls).toHaveLength(2);
@@ -132,6 +137,47 @@ describe('listing-card lookup of previously analyzed jobs', () => {
     await store.saveSettings({ weights: { technical: 0.5, experience: 0.1, responsibilities: 0.1, location: 0.2, language: 0.1 } });
     expect(await h.m.lookup('x:1', card)).toMatchObject({ state: 'done', cached: true });
     expect(h.calls).toHaveLength(2); // no extra AI calls
-    expect((await h.m.lookup('x:other', card)).state).toBe('preliminary');
+    expect((await h.m.lookup('x:other', { ...card, title: 'Gardener', company: 'Other Co', url: 'https://x/j/other' })).state).toBe('preliminary');
+  });
+  it('matches the same posting under another id via apply URL or title+company (e.g. LinkedIn card ↔ external apply page)', async () => {
+    const h = await harness();
+    h.m.enqueue('x:1', { ...input, url: 'https://acme.com/careers/42?utm=1' }, 5, false, 'r1'); await h.done();
+    expect(await h.m.lookup('linkedin:99', { ...input, description: '', url: 'https://linkedin.com/jobs/view/99', applyUrl: 'https://www.acme.com/careers/42/' })).toMatchObject({ state: 'done', cached: true });
+    expect(h.calls).toHaveLength(2);
+  });
+});
+
+describe('job flags: language blocker + NotCompatibl', () => {
+  const german: JobNormalizationAI = { ...jobAi, requirements: { ...jobAi.requirements, languages: [{ language: 'German', level: 'B2', required: true, explicit: true, evidence: 'fließend Deutsch' }] } };
+  async function flagged() {
+    const { native, calls } = mkNativeWith(german);
+    const events: JobStatus[] = [];
+    const m = new AnalysisManager(native, async () => ({ settings: await store.getSettings(), profile: await store.getProfile() }), (_k, st) => events.push(st));
+    m.enqueue('x:1', input, 5, false, 'r1');
+    for (let i = 0; i < 100 && events.at(-1)?.state !== 'done'; i++) await new Promise((r) => setTimeout(r, 5));
+    return { m, events, calls };
+  }
+  const done = (s: JobStatus | undefined) => s as Extract<JobStatus, { state: 'done' }>;
+  it('detects the required language the profile lacks, caps the score, and the stored result stays flag-free', async () => {
+    await store.saveProfile({ ...profile, languages: [{ language: 'English', level: 'C1' }] });
+    const { m, events } = await flagged();
+    const s = done(events.at(-1));
+    expect(s.flags.language).toMatchObject({ detected: ['German (B2)'], active: true, override: null });
+    expect(s.result).toMatchObject({ label: 'blocked' }); expect(s.result.overallScore).toBeLessThanOrEqual(39);
+    const cached = done(await m.lookup('x:1', input)); expect(cached.flags.language.active).toBe(true); // same on cache hits
+    const rows = await store.listAnalyzed(await store.getSettings(), (await store.getProfile())!);
+    expect(rows[0].flags.language.active).toBe(true); expect(rows[0].result.label).toBe('blocked');
+  });
+  it('override off removes the effect (and survives re-analysis); reset returns to automatic; NotCompatibl is independent', async () => {
+    await store.saveProfile({ ...profile, languages: [{ language: 'English', level: 'C1' }] });
+    const { setFlag } = await import('../../src/background/flags');
+    const { m, events } = await flagged();
+    await setFlag('x:1', 'language', false); await m.refresh('x:1');
+    let s = done(events.at(-1)); expect(s.flags.language).toMatchObject({ active: false, override: false }); expect(s.result.label).not.toBe('blocked'); expect(s.result.overallScore).toBeGreaterThan(39);
+    await setFlag('x:1', 'notCompatible', true); await m.refresh('x:1');
+    s = done(events.at(-1)); expect(s.flags.notCompatible).toBe(true); expect(s.result.label).toBe('incompatible');
+    await setFlag('x:1', 'notCompatible', false); await setFlag('x:1', 'language', null); await m.refresh('x:1');
+    s = done(events.at(-1)); expect(s.flags).toMatchObject({ notCompatible: false, language: { override: null, active: true } });
+    expect((await (await import('../../src/background/flags')).getStoredFlags())['x:1']).toBeUndefined(); // empty entries are dropped
   });
 });

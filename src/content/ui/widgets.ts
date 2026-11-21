@@ -1,6 +1,6 @@
-import type { ConvoStep, JobStatus } from '../../shared/messages';
+import type { ConvoStep, JobStatus, TailorDoc } from '../../shared/messages';
 import { h } from './dom';
-import { badgeInfo, convoView, statusBody, type Actions } from './render';
+import { badgeInfo, convoView, statusBody, type Actions, type DocStates } from './render';
 import { CSS } from './styles';
 
 function shadowHost(attrs: Record<string, string>): { host: HTMLElement; root: HTMLElement } {
@@ -45,11 +45,14 @@ export class Badge {
 export class Panel {
   host: HTMLElement; private root: HTMLElement; private open = true; private status: JobStatus = { state: 'not-analyzed' };
   private steps: ConvoStep[] = []; private showConvo = false; private expanded = new Set<string>();
+  private docs: DocStates = { cv: { state: 'idle' }, coverLetter: { state: 'idle' } };
   constructor(public key: string, private actions: Actions) {
     const s = shadowHost({ 'data-jm-panel': key }); this.host = s.host; this.root = s.root;
     this.host.style.cssText = 'all:initial'; this.render();
   }
   set(status: JobStatus) { this.status = status; this.render(); }
+  /** Called by the controller around a tailor request. */
+  setDoc(doc: TailorDoc, st: DocStates[TailorDoc]) { this.docs = { ...this.docs, [doc]: st }; this.render(); }
   setConvo(steps: ConvoStep[]) { this.steps = steps; this.render(); }
   private render() {
     const prevScroll = this.root.querySelector('.body')?.scrollTop ?? 0;
@@ -58,7 +61,7 @@ export class Panel {
       h('div', { class: 'body' }, h('h3', {}, 'Job compatibility'),
         h('button', { class: 'btn', 'aria-pressed': String(this.showConvo), style: 'margin:6px 0', onclick: () => { this.showConvo = !this.showConvo; this.render(); } },
           this.showConvo ? 'Hide conversation' : `Show conversation${this.steps.length ? ` (${this.steps.length})` : ''}`),
-        this.showConvo ? convoView(this.steps, this.expanded, () => this.render()) : statusBody(this.status, this.actions, true)));
+        this.showConvo ? convoView(this.steps, this.expanded, () => this.render()) : statusBody(this.status, this.actions, true, this.docs)));
     this.root.replaceChildren(panel);
     const body = this.root.querySelector('.body'); if (body) body.scrollTop = prevScroll;
   }

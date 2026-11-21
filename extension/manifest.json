@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "JobMatch Local",
+  "name": "Compatibl Local",
   "version": "0.1.0",
   "description": "Local-first AI job compatibility scoring using your own Claude Code / Codex CLI. No backend.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqaR196rocLZf8tg8uiS9j/UAEj7L4iWpcMnZVPn+9F1lB2mhAf/MOps2htDGKcFxoO4Onff25rI5bFvCX8OzQhCboRuicmXqfSJ0CL8WIXNbfGZlJOMR45Ki7AMoJ5EHL7tFX4DPqS7mdG6/g8EC0ErnyzAxZP8P6vgdj12XvFUdMLVcD2HpHuMNni3l85Hv1ubHTlWjwPLoZaOzXp1VhSuNWHE7tLh2/L2BQDywxgS7kVb1m0bfIjmgvEu71LI0Wc6PoGwCXJVH56lEfZUtNWE3TnVpx7l3nndMUyciOTISCk8Xa85/VbdfbYZE/2/EeBPs90gy7sQjGX+hvGA/1wIDAQAB",
@@ -15,7 +15,8 @@
     "https://www.linkedin.com/jobs/*",
     "https://*.greenhouse.io/*",
     "https://jobs.lever.co/*",
-    "https://jobs.eu.lever.co/*"
+    "https://jobs.eu.lever.co/*",
+    "https://*.careers/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -24,21 +25,17 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.linkedin.com/jobs/*",
-        "https://boards.greenhouse.io/*",
-        "https://job-boards.greenhouse.io/*",
-        "https://job-boards.eu.greenhouse.io/*",
-        "https://jobs.lever.co/*",
-        "https://jobs.eu.lever.co/*"
+        "https://*/*"
       ],
       "js": [
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ],
   "options_page": "options.html",
   "action": {
-    "default_title": "JobMatch: analyze this page (click) · Settings: right-click → Options"
+    "default_title": "Compatibl: analyze this page (click) · Settings: right-click → Options"
   }
 }

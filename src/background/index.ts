@@ -4,6 +4,9 @@ import { AnalysisManager } from './analysis';
 import { HostError, NativeClient } from './native';
 import * as store from './store';
 import { setApplied } from './applications';
+import { setFlag } from './flags';
+import { tailorDocument } from './tailor';
+import { answerQuestions, draftAnswers } from './forms';
 import { activeModel } from '../shared/settings';
 
 const native = new NativeClient();
@@ -21,7 +24,7 @@ chrome.tabs.onRemoved.addListener((id) => { for (const s of subscribers.values()
 const ok = <T,>(data: T): BgResponse<T> => ({ ok: true, data });
 const fail = (e: unknown): BgResponse => e instanceof HostError ? { ok: false, error: { code: e.code, message: e.message } } : { ok: false, error: { code: 'INTERNAL', message: (e as Error).message ?? String(e) } };
 
-async function handle(req: BgRequest, tabId: number | undefined): Promise<BgResponse> {
+async function handle(req: BgRequest, tabId: number | undefined, tab?: { url?: string; title?: string }): Promise<BgResponse> {
   switch (req.kind) {
     case 'getState': {
       const [settings, prof] = await Promise.all([store.getSettings(), store.getProfile()]);
@@ -64,7 +67,16 @@ async function handle(req: BgRequest, tabId: number | undefined): Promise<BgResp
       chrome.tabs.query({}, (tabs) => { for (const t of tabs) if (t.id != null) void push(t.id, { kind: 'applied', key: req.key, applied: req.applied }); });
       return ok(rec);
     }
+    case 'setFlag': { const r = await setFlag(req.key, req.flag, req.value); await manager.refresh(req.key); return ok(r); }
     case 'openJobs': await chrome.tabs.create({ url: chrome.runtime.getURL('jobs.html') }); return ok(true);
+    case 'getDocs': return ok(await store.getDocs());
+    case 'saveDocs': return ok(await store.saveDocs(req.docs));
+    case 'tailor': return ok(await tailorDocument(native, req.key, req.doc));
+    case 'getForm': return ok(await store.getForm());
+    case 'saveForm': return ok(await store.saveForm(req.form));
+    case 'formAnswers': return ok(await answerQuestions(native, req.questions, tab ?? {}));
+    case 'draftAnswers': return ok(await draftAnswers(native));
+    case 'saveAnswer': return ok(await store.addAnswer(req.question, req.answer, 'ai'));
     case 'getConvo': return ok(await manager.getConvo(req.key));
     case 'cancel': manager.cancel(req.key); return ok(true);
   }
@@ -75,10 +87,10 @@ function broadcastSettings(settings: Awaited<ReturnType<typeof store.getSettings
 }
 
 /** Content scripts (sender.url is the web page) may only use page-facing requests; profile/settings/resume/cache stay extension-page only. */
-const CONTENT_ALLOWED = new Set<BgRequest['kind']>(['getState', 'lookup', 'analyze', 'cancel', 'openOptions', 'getConvo', 'setApplied', 'openJobs']);
+const CONTENT_ALLOWED = new Set<BgRequest['kind']>(['getState', 'lookup', 'analyze', 'cancel', 'openOptions', 'getConvo', 'setApplied', 'setFlag', 'openJobs', 'tailor', 'formAnswers', 'saveAnswer']);
 chrome.runtime.onMessage.addListener((msg: BgRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || (!sender.url?.startsWith(chrome.runtime.getURL('')) && !CONTENT_ALLOWED.has(msg?.kind))) { sendResponse({ ok: false, error: { code: 'BAD_REQUEST', message: 'not permitted' } }); return false; }
-  handle(msg, sender.tab?.id).then(sendResponse, (e) => sendResponse(fail(e)));
+  handle(msg, sender.tab?.id, { url: sender.tab?.url, title: sender.tab?.title }).then(sendResponse, (e) => sendResponse(fail(e)));
   return true; // async response
 });
 chrome.runtime.onInstalled.addListener((d) => { if (d.reason === 'install') void chrome.runtime.openOptionsPage(); });

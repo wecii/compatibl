@@ -28,6 +28,17 @@ const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 afterEach(() => { document.body.innerHTML = ''; });
 
+describe('Controller on a non-job page (the script now runs on every https site)', () => {
+  it('stays inert: no lookups, no injected UI, no AI work, even while the DOM keeps changing', async () => {
+    const { c, calls } = setup('<html><body><main><h1>Inbox</h1><a href="/mail/1">Hello</a><a href="/mail/2">Hi there</a></main></body></html>', 'https://mail.example.com/u/0/');
+    await c.start();
+    for (let i = 0; i < 4; i++) { document.body.append(document.createElement('div')); await wait(40); }
+    expect(calls.map((x) => x.kind).filter((k) => k !== 'getState')).toEqual([]);
+    expect(document.querySelectorAll('[data-jm-badge],[data-jm-panel],[data-jm-title-badge],[data-jm-list]').length).toBe(0);
+    c.stop();
+  });
+});
+
 describe('Controller on LinkedIn listing', () => {
   const href = 'https://www.linkedin.com/jobs/search/?currentJobId=3801234567';
   it('injects one badge per card, shows "Not Analyzed" (no fabricated score), and never duplicates', async () => {
@@ -129,7 +140,7 @@ describe('prefetch of virtualized listing ids', () => {
 });
 
 describe('left list of analyzed jobs', () => {
-  const done = (title: string, score: number, label = 'good') => ({ state: 'done', cached: true, job: { metadata: { title, company: 'Acme' }, location: {}, compensation: {}, requirements: { mustHave: [], niceToHave: [] }, responsibilities: [], confidence: 0.8 }, result: { overallScore: score, rawScore: score, capped: false, label, confidence: 0.8, categories: {}, weightsUsed: {}, strengths: [], concerns: [], matchedRequirements: [], missingRequirements: [], partialMatches: [], insufficientInfo: [], hardConstraintViolations: [], explanation: '', analyzedAt: new Date().toISOString() } }) as unknown as JobStatus;
+  const done = (title: string, score: number, label = 'good') => ({ state: 'done', cached: true, flags: { language: { detected: [], override: null, active: false }, notCompatible: false }, job: { metadata: { title, company: 'Acme' }, location: {}, compensation: {}, requirements: { mustHave: [], niceToHave: [] }, responsibilities: [], confidence: 0.8 }, result: { overallScore: score, rawScore: score, capped: false, label, confidence: 0.8, categories: {}, weightsUsed: {}, strengths: [], concerns: [], matchedRequirements: [], missingRequirements: [], partialMatches: [], insufficientInfo: [], hardConstraintViolations: [], explanation: '', analyzedAt: new Date().toISOString() } }) as unknown as JobStatus;
   it('lists analyzed jobs of the page best-first, collapsed by default, and opens a card on click', async () => {
     const href = 'https://www.linkedin.com/jobs/search/?currentJobId=3801234567';
     const { c } = setup(fx('linkedin/listing.html'), href);

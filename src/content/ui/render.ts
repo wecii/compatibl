@@ -1,8 +1,8 @@
-import type { ConvoStep, JobStatus } from '../../shared/messages';
+import type { ConvoStep, JobStatus, TailorDoc, TailorOutcome } from '../../shared/messages';
 import type { JobMatchResult } from '../../shared/schemas';
 import { h } from './dom';
 
-const LABELS: Record<JobMatchResult['label'], string> = { strong: 'Strong Match', good: 'Good Match', partial: 'Partial Match', weak: 'Weak Match', blocked: 'Blocked by constraint', insufficient: 'Not enough info' };
+const LABELS: Record<JobMatchResult['label'], string> = { strong: 'Strong Match', good: 'Good Match', partial: 'Partial Match', weak: 'Weak Match', blocked: 'Blocked by constraint', incompatible: 'Not compatible', insufficient: 'Not enough info' };
 
 export function badgeInfo(s: JobStatus): { cls: string; text: string; title: string } {
   switch (s.state) {
@@ -23,10 +23,14 @@ export function badgeInfo(s: JobStatus): { cls: string; text: string; title: str
 const list = (items: string[], empty = 'None') => items.length ? h('ul', {}, items.map((i) => h('li', {}, i))) : h('div', { class: 'mut' }, empty);
 const chips = (items: string[], cls: string) => h('div', {}, items.map((i) => h('span', { class: `chip ${cls}` }, i)));
 
-export interface Actions { analyze(force: boolean): void; openSettings(): void; cancel(): void; setApplied(applied: boolean): void; openJobs(): void }
+export interface Actions { analyze(force: boolean): void; openSettings(): void; cancel(): void; setApplied(applied: boolean): void; openJobs(): void; tailor(doc: TailorDoc): void; setFlag(flag: 'language' | 'notCompatible', value: boolean | null): void }
+
+/** Per-document generation state, owned by the panel (survives re-renders). */
+export type DocState = { state: 'idle' } | { state: 'running' } | { state: 'done'; outcome: TailorOutcome } | { state: 'error'; message: string };
+export type DocStates = Record<TailorDoc, DocState>;
 
 /** Result body used by both the badge popover (compact) and the side panel (full). */
-export function statusBody(s: JobStatus, a: Actions, full: boolean): HTMLElement {
+export function statusBody(s: JobStatus, a: Actions, full: boolean, docs?: DocStates): HTMLElement {
   const root = h('div');
   const info = badgeInfo(s);
   if (s.state !== 'done') {
@@ -44,6 +48,7 @@ export function statusBody(s: JobStatus, a: Actions, full: boolean): HTMLElement
   root.append(h('div', { class: 'score', 'aria-live': 'polite' },
     h('span', { class: 'num' }, r.overallScore == null ? '—' : `${r.overallScore}`), h('span', { class: 'lab' }, LABELS[r.label]),
     h('span', { class: 'mut' }, `confidence ${Math.round(r.confidence * 100)}%`)));
+  if (full) root.append(flagsBox(s.flags, a));
   if (r.capped) root.append(h('div', { class: 'mut' }, `Raw score ${r.rawScore} capped due to a hard constraint.`));
   if (r.hardConstraintViolations.length) root.append(h('div', { class: 'alert', role: 'alert' }, h('strong', {}, 'Hard constraints'), list(r.hardConstraintViolations)));
   if (full) {
@@ -68,6 +73,44 @@ export function statusBody(s: JobStatus, a: Actions, full: boolean): HTMLElement
     h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => a.analyze(true) }, 'Reanalyze'),
       h('button', { class: `btn ${s.applied ? 'pri' : ''}`, 'aria-pressed': String(s.applied), onclick: () => a.setApplied(!s.applied) }, s.applied ? 'Applied ✓ (undo)' : 'Mark as applied'),
       h('button', { class: 'btn', onclick: a.openJobs }, 'All analyzed jobs')));
+  if (full && docs) root.append(docsSection(docs, a));
+  return root;
+}
+
+/** Per-job flags: "requires a language I don't speak" (detected from the posting, overridable) and NotCompatibl (manual). */
+function flagsBox(f: import('../../shared/flags').JobFlags, a: Actions): HTMLElement {
+  const lang = f.language; const auto = lang.detected.length > 0;
+  return h('div', { class: 'flags', style: 'margin:8px 0;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card)' },
+    h('label', { style: 'display:flex;gap:6px;align-items:flex-start;cursor:pointer' },
+      h('input', { type: 'checkbox', checked: lang.active, 'aria-label': 'Requires a language I do not speak', onchange: (e: Event) => { const on = (e.target as HTMLInputElement).checked; a.setFlag('language', on === auto ? null : on); } }),
+      h('span', {}, 'Requires a language I don’t speak',
+        h('span', { class: 'mut', style: 'display:block' }, auto ? `Detected in the posting: ${lang.detected.join(', ')}` : 'Nothing detected in the posting'),
+        lang.override != null && h('span', { class: 'mut', style: 'display:block' }, `Set by you. `, h('a', { href: '#', onclick: (e: Event) => { e.preventDefault(); a.setFlag('language', null); } }, 'Back to automatic')))),
+    h('label', { style: 'display:flex;gap:6px;align-items:center;cursor:pointer;margin-top:6px' },
+      h('input', { type: 'checkbox', checked: f.notCompatible, 'aria-label': 'NotCompatibl: mark this job as not compatible', onchange: (e: Event) => a.setFlag('notCompatible', (e.target as HTMLInputElement).checked) }),
+      h('span', {}, 'NotCompatibl — mark as not compatible')));
+}
+
+const DOC_LABEL: Record<TailorDoc, { btn: string; busy: string }> = { cv: { btn: 'Improve CV', busy: 'Improving CV…' }, coverLetter: { btn: 'Improve cover letter', busy: 'Writing cover letter…' } };
+
+/** "Improve CV" / "Improve cover letter": generate job-specific documents; shows what changed and where the files are. */
+function docsSection(docs: DocStates, a: Actions): HTMLElement {
+  const root = h('div', {}, h('h4', {}, 'Tailor documents for this job'),
+    h('div', { class: 'row', style: 'margin-top:4px' }, ...(['cv', 'coverLetter'] as TailorDoc[]).map((d) =>
+      h('button', { class: 'btn pri', disabled: docs[d].state === 'running', onclick: () => a.tailor(d) }, docs[d].state === 'running' ? DOC_LABEL[d].busy : DOC_LABEL[d].btn))));
+  for (const d of ['cv', 'coverLetter'] as TailorDoc[]) {
+    const st = docs[d];
+    if (st.state === 'error') root.append(h('div', { class: 'alert', role: 'alert' }, st.message));
+    if (st.state !== 'done') continue;
+    const o = st.outcome; const review = o.changes.filter((c) => c.needsReview);
+    root.append(h('div', { role: 'status' }, h('strong', {}, `${d === 'cv' ? 'CV' : 'Cover letter'} saved${o.pages != null ? ` (PDF, ${o.pages} page${o.pages === 1 ? '' : 's'})` : ''}`), h('div', { class: 'mut', style: 'word-break:break-all' }, o.files.join('\n'))));
+    if (o.pdfError) root.append(h('div', { class: 'alert', role: 'alert' }, o.pdfError));
+    if (d === 'cv' && o.pages != null && o.pages > 1) root.append(h('div', { class: 'alert', role: 'alert' }, `The CV is ${o.pages} pages (your original is 1). Shorten it or rerun.`));
+    if (review.length) root.append(h('div', { class: 'alert', role: 'alert' }, h('strong', {}, 'Please verify (inferred, not literally in your CV)'), list(review.map((c) => c.after))));
+    if (o.changes.length) root.append(h('details', {}, h('summary', {}, `${o.changes.length} CV changes`), list(o.changes.map((c) => `${c.kind}: ${c.after}`))));
+    if (o.highlights.length) root.append(h('details', {}, h('summary', {}, 'Emphasized in the letter'), list(o.highlights)));
+    if (o.notClaimed.length) root.append(h('details', {}, h('summary', {}, `Not claimed — no support in your CV (${o.notClaimed.length})`), list(o.notClaimed)));
+  }
   return root;
 }
 

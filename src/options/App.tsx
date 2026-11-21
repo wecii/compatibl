@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ProviderInfo } from '../shared/protocol';
 import type { StateInfo } from '../shared/messages';
-import { CATEGORIES, type ResumeParseAI, type UserProfile } from '../shared/schemas';
+import { CATEGORIES, emptyDocs, type ApplicationDocs, type ResumeParseAI, type UserProfile } from '../shared/schemas';
 import { DEFAULT_WEIGHTS, type Settings } from '../shared/settings';
+import { emptyFormData, type AnswerEntry, type Applicant, type FormData } from '../shared/forms';
 import { send } from './api';
 import { emptyProfile, normalizeWeights, resumeToProfileDraft, validateProfile } from './mapping';
 import { pdfToText } from './pdf';
@@ -24,11 +25,18 @@ export function App() {
   const [profile, setProfile] = useState<UserProfile>(emptyProfile());
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const general = useMsg(), host = useMsg(), resume = useMsg(), prof = useMsg(), cache = useMsg();
+  const [docs, setDocs] = useState<ApplicationDocs>(emptyDocs());
+  const [docsDirty, setDocsDirty] = useState(false);
+  const [form, setForm] = useState<FormData>(emptyFormData());
+  const [formDirty, setFormDirty] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const general = useMsg(), host = useMsg(), resume = useMsg(), prof = useMsg(), cache = useMsg(), docMsg = useMsg(), formMsg = useMsg();
 
   useEffect(() => {
     send<StateInfo>({ kind: 'getState' }).then(setState).catch(general.err);
     send<UserProfile | null>({ kind: 'getProfile' }).then((p) => p && setProfile(p)).catch(general.err);
+    send<ApplicationDocs>({ kind: 'getDocs' }).then(setDocs).catch(general.err);
+    send<FormData>({ kind: 'getForm' }).then(setForm).catch(general.err);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -76,6 +84,43 @@ export function App() {
       setDirty(false);
       prof.ok('Profile saved. Affected matches will be re-scored; normalized jobs are reused.');
     } catch (e) { prof.err(e); }
+  };
+
+  const editDoc = (patch: Partial<ApplicationDocs>) => { setDocs((d) => ({ ...d, ...patch })); setDocsDirty(true); };
+  const saveDocs = async () => {
+    docMsg.clear();
+    try { setDocs(await send<ApplicationDocs>({ kind: 'saveDocs', docs })); setDocsDirty(false); docMsg.ok('Documents saved locally.'); } catch (e) { docMsg.err(e); }
+  };
+  const editApplicant = (patch: Partial<Applicant>) => { setForm((f) => ({ ...f, applicant: { ...f.applicant, ...patch } })); setFormDirty(true); };
+  const editAnswer = (id: string, patch: Partial<AnswerEntry>) => { setForm((f) => ({ ...f, answers: f.answers.map((a) => (a.id === id ? { ...a, ...patch } : a)) })); setFormDirty(true); };
+  const addAnswer = () => { setForm((f) => ({ ...f, answers: [...f.answers, { id: `a${Date.now().toString(36)}`, question: '', answer: '', source: 'user' }] })); setFormDirty(true); };
+  const saveForm = async () => {
+    formMsg.clear();
+    try {
+      const cleaned = { ...form, answers: form.answers.filter((a) => a.question.trim() && a.answer.trim()) };
+      setForm(await send<FormData>({ kind: 'saveForm', form: cleaned })); setFormDirty(false); formMsg.ok('Saved locally.');
+    } catch (e) { formMsg.err(e); }
+  };
+  const draftBank = async () => {
+    formMsg.clear(); setDrafting(true);
+    try {
+      if (!s.acknowledgedPrivacy) throw new Error('Please acknowledge the privacy notice first: your CV is passed to your AI CLI.');
+      const drafts = await send<AnswerEntry[]>({ kind: 'draftAnswers' });
+      const have = new Set(form.answers.map((a) => a.question.toLowerCase()));
+      const fresh = drafts.filter((d) => !have.has(d.question.toLowerCase()));
+      setForm((f) => ({ ...f, answers: [...f.answers, ...fresh] })); setFormDirty(true);
+      formMsg.ok(`${fresh.length} draft answer${fresh.length === 1 ? '' : 's'} added. They are written from your CV only: edit them, then Save.`);
+    } catch (e) { formMsg.err(e); } finally { setDrafting(false); }
+  };
+  const onCvPdf = async (file: File | undefined) => {
+    if (!file) return;
+    docMsg.clear();
+    try {
+      const text = await pdfToText(await file.arrayBuffer());
+      if (text.length < 20) throw new Error('No extractable text found in this PDF (scanned image?).');
+      editDoc({ baseCv: text });
+      docMsg.ok('CV text loaded locally. Check the line breaks / headings, then Save documents.');
+    } catch (e) { docMsg.err(e); }
   };
 
   const setWeight = (k: (typeof CATEGORIES)[number], v: number) => saveSettings({ weights: { ...s.weights, [k]: v } });
@@ -148,6 +193,54 @@ export function App() {
         <input id="pdf" type="file" accept="application/pdf" disabled={busy} onChange={(e) => { void onPdf(e.target.files?.[0]); e.target.value = ''; }} />
         {busy && <p role="status" className="mut">Parsing with {s.provider}…</p>}
         <Msg m={resume.msg} />
+      </section>
+
+      <section aria-labelledby="h-docs">
+        <h2 id="h-docs">Documents (CV &amp; cover letter)</h2>
+        <p className="mut">Used by “Improve CV” / “Improve cover letter” on an analyzed job. Stored only in this browser; sent to your AI CLI only when you press one of those buttons. The generated files are written by the native host (default <code>~/Documents/Compatibl/&lt;company-title&gt;/</code>, change with <code>outputDir</code> in the host config.json).</p>
+        <label htmlFor="cvpdf">Load base CV text from a PDF (optional, read locally)</label>
+        <input id="cvpdf" type="file" accept="application/pdf" onChange={(e) => { void onCvPdf(e.target.files?.[0]); e.target.value = ''; }} />
+        <label htmlFor="basecv">Base CV (plain text or markdown) — the only source of facts</label>
+        <textarea id="basecv" rows={14} value={docs.baseCv} onChange={(e) => editDoc({ baseCv: e.target.value })} />
+        <label htmlFor="notes">Extra facts not in the CV (treated as true)</label>
+        <textarea id="notes" rows={4} value={docs.candidateNotes} placeholder="e.g. Go: ran in production at Acme for 2 years (on-call, 99.9% SLA)" onChange={(e) => editDoc({ candidateNotes: e.target.value })} />
+        <label htmlFor="tpl">Cover letter template (structure and tone are kept)</label>
+        <textarea id="tpl" rows={10} value={docs.coverLetterTemplate} onChange={(e) => editDoc({ coverLetterTemplate: e.target.value })} />
+        <label htmlFor="rules">Your own extra rules (optional)</label>
+        <textarea id="rules" rows={3} value={docs.extraRules} placeholder="e.g. Never mention my current employer's name in the letter." onChange={(e) => editDoc({ extraRules: e.target.value })} />
+        <p className="mut">Built-in rules: no technology, tool, language, certification, employer, date or number is ever added unless it is in your CV or notes; soft skills may be added; every inference is flagged for review.</p>
+        <div className="row"><button type="button" className="primary" onClick={saveDocs} disabled={!docsDirty}>Save documents</button></div>
+        <Msg m={docMsg.msg} />
+      </section>
+
+      <section aria-labelledby="h-form">
+        <h2 id="h-form">Application forms</h2>
+        <p className="mut">On a job application form the extension offers to fill your details and answer open questions: first from your answer bank (inserted word for word), otherwise an AI draft from your CV. It never submits, never touches gender / ethnicity / disability style fields, and everything is undoable.</p>
+        <h3>Applicant details</h3>
+        <div className="grid">
+          {([['fullName', 'Full name'], ['firstName', 'First name (optional)'], ['lastName', 'Last name (optional)'], ['email', 'Email'], ['phone', 'Phone'], ['location', 'City / location'], ['linkedin', 'LinkedIn URL'], ['github', 'GitHub URL'], ['website', 'Website / portfolio'], ['noticePeriod', 'Notice period / earliest start'], ['salaryExpectation', 'Salary expectation']] as [keyof Applicant, string][]).map(([k, label]) => (
+            <div key={k}><label htmlFor={`ap-${k}`}>{label}</label><input id={`ap-${k}`} type="text" value={form.applicant[k]} onChange={(e) => editApplicant({ [k]: e.target.value })} /></div>
+          ))}
+        </div>
+        <label htmlFor="ap-wa">Work authorization (free text)</label>
+        <textarea id="ap-wa" rows={2} value={form.applicant.workAuthorization} onChange={(e) => editApplicant({ workAuthorization: e.target.value })} />
+        <h3>Answer bank</h3>
+        <p className="mut">One entry per question; wording variants and other languages are recognised by meaning. Use <code>{'{{company}}'}</code> and <code>{'{{role}}'}</code> where the answer should name them.</p>
+        {form.answers.map((a) => (
+          <div key={a.id} className="card">
+            <label htmlFor={`aq-${a.id}`}>Question{a.source === 'ai' ? ' (AI draft – review)' : ''}</label>
+            <input id={`aq-${a.id}`} type="text" value={a.question} onChange={(e) => editAnswer(a.id, { question: e.target.value })} />
+            <label htmlFor={`aa-${a.id}`}>Answer</label>
+            <textarea id={`aa-${a.id}`} rows={5} value={a.answer} onChange={(e) => editAnswer(a.id, { answer: e.target.value, source: 'user' })} />
+            <div className="row"><button type="button" onClick={() => { setForm((f) => ({ ...f, answers: f.answers.filter((x) => x.id !== a.id) })); setFormDirty(true); }}>Delete</button></div>
+          </div>
+        ))}
+        <div className="row">
+          <button type="button" onClick={addAnswer}>Add answer</button>
+          <button type="button" onClick={draftBank} disabled={drafting}>{drafting ? 'Drafting…' : 'Draft common answers from my CV'}</button>
+          <button type="button" className="primary" onClick={saveForm} disabled={!formDirty}>Save</button>
+        </div>
+        <Msg m={formMsg.msg} />
       </section>
 
       <section aria-labelledby="h-prof">

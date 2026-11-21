@@ -56,6 +56,26 @@ function build() {
     const yrs = text.match(/(\d+)\+?\s*years/i);
     return { currentRole: (text.split('\n')[0] || '').slice(0, 80), yearsExperience: yrs ? Number(yrs[1]) : null, seniority: '', skills: skillsIn(text), frameworks: [], cloudPlatforms: skillsIn(text).filter((s) => ['aws', 'azure', 'gcp'].includes(s)), architectureExperience: [], industries: [], languages: [], preferredRoles: [], summary: text.slice(0, 200), skillYears: [] };
   }
+  if (task === 'tailorCv') {
+    const docs = JSON.parse(between('<<<USER_DOCUMENTS_BEGIN>>>', '<<<USER_DOCUMENTS_END>>>'));
+    return { cvMarkdown: `# Tailored\n\n## Skills\n- ${docs.baseCv.split('\n')[0]} <script>x</script>\n`, changes: [{ kind: 'reworded', before: 'Go', after: 'Go in production environments', requirement: 'Go in production', needsReview: true }], notClaimed: ['Rust'] };
+  }
+  if (task === 'tailorCoverLetter') {
+    return { letter: 'Dear Acme team,\n\nI would love to join.\n', highlights: [{ point: 'Kubernetes', source: 'CV: platform role', requirement: 'Kubernetes' }], notClaimed: [] };
+  }
+  if (task === 'answerQuestions') {
+    const qs = JSON.parse(between('<<<UNTRUSTED_FORM_QUESTIONS_BEGIN>>>', '<<<UNTRUSTED_FORM_QUESTIONS_END>>>'));
+    const bank = JSON.parse(between('<<<ANSWER_BANK_BEGIN>>>', '<<<ANSWER_BANK_END>>>'));
+    const ins = Object.fromEntries(JSON.parse(between('<<<CANDIDATE_INSTRUCTIONS_BEGIN>>>', '<<<CANDIDATE_INSTRUCTIONS_END>>>') || '[]').map((x) => [x.id, x.instruction]));
+    return { answers: qs.map((q) => {
+      const hit = bank.find((b) => b.question.toLowerCase().split(/\W+/).filter((w) => w.length > 4).some((w) => q.text.toLowerCase().includes(w)));
+      if (/forbidden/i.test(q.text)) return { id: q.id, bankId: null, answer: '', needsReview: false, skip: true };
+      if (/metadata-leak/i.test(q.text)) return { id: q.id, bankId: null, answer: 'Sure, here is the answer:\nBased on the provided CV, I built ingestion systems. I filled this field because you asked me to. I led a team of five.', needsReview: false, skip: false };
+      if (hit && !ins[q.id]) return { id: q.id, bankId: hit.id, answer: '', needsReview: false, skip: false };
+      const text = ins[q.id] ? `Following the hint (${ins[q.id]}): fresh answer for ${q.text}` : `Fresh answer for: ${q.text}`;
+      return { id: q.id, bankId: null, answer: text.slice(0, q.maxLength || 700), needsReview: !ins[q.id], skip: false };
+    }) };
+  }
   return {};
 }
 
