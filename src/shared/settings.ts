@@ -16,6 +16,6 @@ export interface Settings {
   enabled: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
-  provider: 'claude', model: null, autoAnalyze: 'off', concurrency: 2,
+  provider: 'claude', model: 'haiku', autoAnalyze: 'off', concurrency: 2,
   weights: DEFAULT_WEIGHTS, minScore: 0, acknowledgedPrivacy: false, enabled: true,
 };
