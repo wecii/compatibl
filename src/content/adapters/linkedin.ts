@@ -97,10 +97,20 @@ export const linkedin: SiteAdapter = {
       const description = htmlToText(descEl);
       if (description.length < 50) return null;
       const id = url.searchParams.get('currentJobId') ?? idFromHref(url.pathname) ?? pane.querySelector('[data-job-id]')?.getAttribute('data-job-id') ?? idFromHref(first(pane, ['a[href*="/jobs/view/"]'])?.getAttribute('href'));
-      const titleEl = first(pane, ['.job-details-jobs-unified-top-card__job-title', 'a[href*="/jobs/view/"][aria-label]', '.jobs-unified-top-card__job-title', '.top-card-layout__title', 'h1', 'h2']);
+      // Title candidates in priority order. NEVER fall back to a bare h2: LinkedIn puts widgets such as
+      // "Are these search results helpful?" in h2s. Links are restricted to THIS job's id (the left list holds other jobs).
+      const clean = (t: string | null | undefined) => t?.replace(/\s+with verification$/i, '').replace(/\s+/g, ' ').trim() || null;
+      const plausible = (t: string | null) => !!t && t.length <= 200 && !/\?\s*$/.test(t);
+      const candidates: (HTMLElement | null)[] = [
+        first(pane, ['.job-details-jobs-unified-top-card__job-title', '.jobs-unified-top-card__job-title', '.top-card-layout__title']),
+        ...(id ? [...pane.querySelectorAll<HTMLElement>(`a[href*="/jobs/view/${id}"]`)] : []),
+        first(pane, ['h1']),
+      ];
+      let titleEl: HTMLElement | null = null; let title: string | null = null;
+      for (const c of candidates) { const t = clean(c ? (text(c) ?? c.getAttribute('aria-label')) : null); if (plausible(t)) { titleEl = c; title = t; break; } }
       const input = emptyInput('linkedin', id ? `https://www.linkedin.com/jobs/view/${id}/` : url.toString());
       input.jobKey = id;
-      input.title = text(titleEl);
+      input.title = title;
       if (!input.title) return null;
       input.company = text(first(pane, ['.job-details-jobs-unified-top-card__company-name', '.jobs-unified-top-card__company-name', '.topcard__org-name-link', '.top-card-layout__card a[href*="/company/"]']));
       const meta = text(first(pane, ['.job-details-jobs-unified-top-card__primary-description-container', '.jobs-unified-top-card__primary-description', '.topcard__flavor--bullet']));
