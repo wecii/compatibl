@@ -66,16 +66,48 @@ export class Panel {
 }
 
 export interface ListEntry { key: string; title: string; company: string | null; score: number | null; cls: string; label: string; rendered: boolean }
+export interface BulkView {
+  pending: number; unrendered: number; running: boolean; collected: number; total: number;
+  stats: { queued: number; analyzing: number; failed: number }; message: string | null;
+}
+export interface BulkActions { start(): void; stop(): void }
 
-/** Left-side collapsible list of already-analyzed jobs on the current listing page (best first). */
+/** Left-side collapsible list of already-analyzed jobs on the current listing page (best first) + "Analyze all". */
 export class ListPanel {
   host: HTMLElement; private root: HTMLElement; private open = false; private entries: ListEntry[] = []; private total = 0;
-  constructor(private onPick: (key: string) => void) {
+  private bulk: BulkView = { pending: 0, unrendered: 0, running: false, collected: 0, total: 0, stats: { queued: 0, analyzing: 0, failed: 0 }, message: null };
+  private confirming = false; private confirmTimer: ReturnType<typeof setTimeout> | null = null;
+  constructor(private onPick: (key: string) => void, private bulkActions: BulkActions) {
     const s = shadowHost({ 'data-jm-list': '1' }); this.host = s.host; this.root = s.root; this.host.style.cssText = 'all:initial'; this.render();
   }
-  set(entries: ListEntry[], total: number) {
-    const same = total === this.total && JSON.stringify(entries) === JSON.stringify(this.entries);
-    this.entries = entries; this.total = total; if (!same) this.render();
+  set(entries: ListEntry[], total: number, bulk: BulkView) {
+    const same = total === this.total && JSON.stringify(entries) === JSON.stringify(this.entries) && JSON.stringify(bulk) === JSON.stringify(this.bulk);
+    this.entries = entries; this.total = total; this.bulk = bulk; if (!same) this.render();
+  }
+  private clickAll() {
+    if (!this.confirming) {
+      this.confirming = true; this.render();
+      this.confirmTimer = setTimeout(() => { this.confirming = false; this.render(); }, 6000);
+      return;
+    }
+    if (this.confirmTimer) clearTimeout(this.confirmTimer);
+    this.confirming = false; this.bulkActions.start();
+  }
+  private bulkBox() {
+    const b = this.bulk; const st = b.stats; const busy = st.queued + st.analyzing;
+    const box = h('div', { style: 'margin:8px 0 4px' });
+    if (b.running) {
+      box.append(h('div', { class: 'row', style: 'margin:0' }, h('button', { class: 'btn', onclick: () => this.bulkActions.stop() }, 'Stop'),
+        h('span', { class: 'mut', role: 'status' }, `Collecting job texts… ${b.collected}/${b.total}`)),
+        h('div', { class: 'track', style: 'margin-top:6px' }, h('div', { class: 'fill', style: `width:${b.total ? Math.round((b.collected / b.total) * 100) : 0}%` })));
+    } else {
+      const label = this.confirming ? `Click again to confirm (${b.pending} AI analyses)` : `Analyze all (${b.pending})`;
+      box.append(h('button', { class: `btn ${this.confirming ? 'pri' : ''}`, disabled: b.pending === 0, onclick: () => this.clickAll() }, b.pending === 0 ? 'Nothing left to analyze' : label));
+    }
+    if (busy || st.failed) box.append(h('div', { class: 'mut', role: 'status', style: 'margin-top:6px' }, `queued ${st.queued} · analyzing ${st.analyzing}${st.failed ? ` · failed ${st.failed}` : ''}`));
+    if (b.unrendered > 0 && !b.running) box.append(h('div', { class: 'mut', style: 'margin-top:4px' }, `${b.unrendered} more job(s) are not loaded yet — scroll the list to include them.`));
+    if (b.message) box.append(h('div', { class: 'alert', role: 'alert' }, b.message));
+    return box;
   }
   private render() {
     const prevScroll = this.root.querySelector('.body')?.scrollTop ?? 0;
@@ -83,11 +115,11 @@ export class ListPanel {
       ? this.entries.map((e) => h('button', { class: `item ${e.cls}`, disabled: !e.rendered, title: e.rendered ? `${e.label} — click to open` : 'Scroll the list to load this job', onclick: () => this.onPick(e.key) },
           h('span', { class: 'sc' }, e.score == null ? '—' : `${e.score}%`),
           h('span', {}, h('div', { class: 't' }, e.title), h('div', { class: 'mut' }, `${e.company ?? ''}${e.company ? ' · ' : ''}${e.label}`))))
-      : [h('p', { class: 'mut' }, 'No analyzed jobs on this page yet. Open a job and press Analyze.')];
+      : [h('p', { class: 'mut' }, 'No analyzed jobs on this page yet. Open a job and press Analyze, or use Analyze all.')];
     this.root.replaceChildren(h('aside', { class: `lpanel ${this.open ? '' : 'closed'}`, 'aria-label': 'Analyzed jobs on this page' },
-      h('button', { class: 'tab', 'aria-expanded': String(this.open), onclick: () => { this.open = !this.open; this.render(); } }, this.open ? 'Hide list' : `Analyzed (${this.entries.length})`),
-      h('div', { class: 'body' }, h('h3', {}, 'Analyzed on this page'), h('div', { class: 'mut' }, `${this.entries.length} of ${this.total} jobs · best match first`), list)));
+      h('button', { class: 'tab', 'aria-expanded': String(this.open), onclick: () => { this.open = !this.open; this.render(); } }, this.open ? 'Hide list' : `Analyzed (${this.entries.length})${this.bulk.running || this.bulk.stats.analyzing ? ' …' : ''}`),
+      h('div', { class: 'body' }, h('h3', {}, 'Analyzed on this page'), h('div', { class: 'mut' }, `${this.entries.length} of ${this.total} jobs · best match first`), this.bulkBox(), list)));
     const b = this.root.querySelector('.body'); if (b) b.scrollTop = prevScroll;
   }
-  destroy() { this.host.remove(); }
+  destroy() { if (this.confirmTimer) clearTimeout(this.confirmTimer); this.host.remove(); }
 }

@@ -29,6 +29,7 @@ const step = async (name, f) => { try { await f(); console.log(`  ✔ ${name}`);
 try {
   await ctx.route('https://www.linkedin.com/**', (r) => r.fulfill({ contentType: 'text/html', body: fx('linkedin/listing.html') }));
   await ctx.route('https://boards.greenhouse.io/**', (r) => r.fulfill({ contentType: 'text/html', body: fx('greenhouse/detail.html') }));
+  await ctx.route('https://boards.greenhouse.io/hooli', (r) => r.fulfill({ contentType: 'text/html', body: fx('greenhouse/listing.html') }));
   let sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker', { timeout: 15000 }));
   assert.equal(new URL(sw.url()).host, id, 'extension ID should equal the fixed manifest-key ID');
   console.log(`extension loaded: ${id}`);
@@ -168,6 +169,19 @@ try {
     await gh.locator('[data-jm-panel] .num').waitFor({ timeout: 30000 });
     assert.equal(await gh.locator('[data-jm-panel]').count(), 1);
     await gh.close();
+  });
+  await step('"Analyze all": collects every job text (same-origin fetch), analyzes in parallel through host+mock CLI, list shows all', async () => {
+    const before = invocations();
+    const gl = await ctx.newPage();
+    await gl.goto('https://boards.greenhouse.io/hooli');
+    await gl.waitForSelector('[data-jm-list]', { state: 'attached' });
+    await gl.locator('[data-jm-list] .tab').click();
+    await gl.locator('[data-jm-list] .btn:has-text("Analyze all (3)")').click();
+    await gl.locator('[data-jm-list] .btn:has-text("Click again")').click();
+    await gl.waitForFunction(() => document.querySelector('[data-jm-list]').shadowRoot.querySelectorAll('.item').length === 3, null, { timeout: 60000 });
+    assert.equal(invocations() - before, 6, '3 normalize + 3 match calls');
+    const texts = await gl.locator('[data-jm-badge] .badge').allTextContents(); assert.equal(texts.length, 3, JSON.stringify(texts)); for (const t of texts) assert.match(t, /\d+%|Not enough info/, JSON.stringify(texts)); /* the tiny fixture posting legitimately yields "not enough info" (no fabricated score) */
+    await gl.close();
   });
   await step('profile change invalidates scores (re-match only, normalized job reused)', async () => {
     const before = invocations();

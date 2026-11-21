@@ -1,13 +1,19 @@
 import type { BgPush, BgRequest, BgResponse, ConvoStep, JobStatus, StateInfo } from '../shared/messages';
 import type { JobExtractionInput } from '../shared/schemas';
 import { hasEnoughContent } from '../shared/normalize';
-import { pickAdapter, type DetailJob, type JobCard } from './adapters';
+import { pickAdapter, type DetailJob, type JobCard, type SiteAdapter } from './adapters';
 import { badgeInfo } from './ui/render';
-import { Badge, ListPanel, Panel, type ListEntry } from './ui/widgets';
+import { Badge, ListPanel, Panel, type BulkView, type ListEntry } from './ui/widgets';
 
 const EMPTY_INPUT: JobExtractionInput = { platform: '', url: '', jobKey: null, title: null, company: null, location: null, workModel: null, employmentType: null, seniority: null, salaryText: null, applyUrl: null, description: '', compensation: null };
 export type Send = <T = unknown>(req: BgRequest) => Promise<BgResponse<T>>;
-export interface ControllerEnv { doc: Document; getUrl(): URL; send: Send; openSettings(): void; debounceMs?: number }
+export interface ControllerEnv {
+  doc: Document; getUrl(): URL; send: Send; openSettings(): void; debounceMs?: number;
+  /** same-origin page fetch used by "Analyze all" on non-LinkedIn sites (returns HTML or null) */
+  fetchPage(url: string): Promise<string | null>;
+  bulkDelayMs?: number; bulkWaitMs?: number;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Orchestrates detection → cache lookup → badge/panel rendering for one page.
@@ -22,6 +28,7 @@ export class Controller {
   private titleBadge: Badge | null = null;
   private list: ListPanel | null = null;
   private pageKeys = new Set<string>();
+  private bulk = { running: false, stop: false, collected: 0, total: 0, message: null as string | null };
   private detailKey: string | null = null;
   private lastUrl = '';
   private state: StateInfo | null = null;
@@ -167,7 +174,7 @@ export class Controller {
     if (this.pageKeys.size < 1) { this.list?.destroy(); this.list = null; return; }
     if (!this.list || !this.env.doc.contains(this.list.host)) {
       this.list?.destroy();
-      this.list = new ListPanel((key) => this.openFromList(key));
+      this.list = new ListPanel((key) => this.openFromList(key), { start: () => void this.analyzeAll(), stop: () => { this.bulk.stop = true; } });
       this.env.doc.body.append(this.list.host);
     }
     const entries: ListEntry[] = [];
@@ -178,7 +185,78 @@ export class Controller {
       entries.push({ key, title: s.job.metadata.title, company: s.job.metadata.company, score: s.result.overallScore, cls: `s-${s.result.label === 'insufficient' ? 'weak' : s.result.label}`, label: `${info.text.replace(/^\d+% — /, '')}${s.applied ? ' · Applied ✓' : ''}`, rendered: this.cards.has(key) });
     }
     entries.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-    this.list.set(entries, this.pageKeys.size);
+    const stats = { queued: 0, analyzing: 0, failed: 0 };
+    for (const k of this.pageKeys) { const st = this.statuses.get(k)?.state; if (st === 'queued') stats.queued++; else if (st === 'analyzing') stats.analyzing++; else if (st === 'failed') stats.failed++; }
+    const pending = this.pendingKeys();
+    const view: BulkView = { pending: pending.length, unrendered: [...this.pageKeys].filter((k) => !this.cards.has(k) && this.statuses.get(k)?.state !== 'done').length,
+      running: this.bulk.running, collected: this.bulk.collected, total: this.bulk.total, stats, message: this.bulk.message };
+    this.list.set(entries, this.pageKeys.size, view);
+  }
+
+  /** Rendered cards of this page that still need an analysis (not done / queued / running). */
+  private pendingKeys(): string[] {
+    return [...this.cards.keys()].filter((k) => { const s = this.statuses.get(k)?.state; return s !== 'done' && s !== 'queued' && s !== 'analyzing'; });
+  }
+
+  /**
+   * "Analyze all": gather the full text of every not-yet-analyzed job of this page, then queue the analyses (the service worker runs
+   * them in parallel up to the concurrency setting). User-initiated, bounded, stoppable; only jobs listed on THIS page.
+   *  - LinkedIn: click each card like a user would and read the detail pane (no extra requests; the original selection is restored).
+   *  - Other sites: same-origin fetch of each job page with the user's own session, parsed by the site adapter.
+   */
+  async analyzeAll() {
+    if (this.bulk.running) return;
+    const st = await this.env.send<StateInfo>({ kind: 'getState' });
+    if (st.ok) this.state = st.data;
+    if (!this.state?.hasProfile) { this.bulk.message = 'Create your profile in the extension settings first.'; this.refreshList(); return; }
+    if (!this.state.settings.acknowledgedPrivacy) { this.bulk.message = 'Acknowledge the privacy notice in the extension settings first.'; this.refreshList(); return; }
+    const keys = this.pendingKeys().slice(0, 60);
+    const url0 = this.env.getUrl(); const adapter = pickAdapter(url0);
+    const startKey = this.detailKey;
+    Object.assign(this.bulk, { running: true, stop: false, collected: 0, total: keys.length, message: null }); this.refreshList();
+    let skipped = 0; let shown = startKey;
+    try {
+      for (const key of keys) {
+        if (this.bulk.stop || this.env.getUrl().pathname !== url0.pathname) break;
+        const card = this.cards.get(key)?.card; if (!card) { skipped++; continue; }
+        if (adapter.id === 'linkedin') shown = key;
+        const input = adapter.id === 'linkedin' ? await this.collectByClick(key, card, adapter) : await this.collectByFetch(card);
+        this.bulk.collected++;
+        if (input && hasEnoughContent(input)) { this.inputs.set(key, input); this.env.send({ kind: 'analyze', key, input, priority: 5 }); } else skipped++;
+        this.refreshList();
+        await sleep(this.env.bulkDelayMs ?? 400); // be gentle with the site
+      }
+    } finally {
+      this.bulk.running = false;
+      if (skipped) this.bulk.message = `${skipped} job(s) could not be read (text not available) and were skipped.`;
+      if (adapter.id === 'linkedin' && startKey && startKey !== shown) this.restoreSelection(startKey);
+      this.refreshList();
+    }
+  }
+  private async collectByClick(key: string, card: JobCard, adapter: SiteAdapter): Promise<JobExtractionInput | null> {
+    const link = card.element.querySelector<HTMLElement>('a[href*="/jobs/view/"], a[href*="currentJobId="]') ?? card.element.querySelector<HTMLElement>('a[href]') ?? card.element;
+    link.click();
+    const deadline = Date.now() + (this.env.bulkWaitMs ?? 10_000);
+    while (Date.now() < deadline && !this.bulk.stop) {
+      const d = adapter.extractDetail(this.env.doc, this.env.getUrl());
+      if (d && d.key === key && hasEnoughContent(d.input)) return { ...d.input, title: d.input.title ?? card.input.title, company: d.input.company ?? card.input.company };
+      await sleep(250);
+    }
+    return null;
+  }
+  private async collectByFetch(card: JobCard): Promise<JobExtractionInput | null> {
+    try {
+      const u = new URL(card.input.url, this.env.getUrl());
+      if (u.origin !== this.env.getUrl().origin) return null; // same-origin only
+      const res = await this.env.fetchPage(u.href); if (!res) return null;
+      const doc = new DOMParser().parseFromString(res, 'text/html');
+      const d = pickAdapter(u).extractDetail(doc, u);
+      return d ? { ...d.input, title: d.input.title ?? card.input.title, company: d.input.company ?? card.input.company } : null;
+    } catch { return null; }
+  }
+  private restoreSelection(key: string) {
+    const card = this.cards.get(key)?.card;
+    (card?.element.querySelector<HTMLElement>('a[href*="/jobs/view/"], a[href*="currentJobId="]') ?? card?.element.querySelector<HTMLElement>('a[href]'))?.click();
   }
   private openFromList(key: string) {
     const card = this.cards.get(key)?.card;

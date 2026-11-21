@@ -9,17 +9,17 @@ import { DEFAULT_SETTINGS } from '../../src/shared/settings';
 const fx = (p: string) => readFileSync(join(__dirname, '../fixtures', p), 'utf8');
 const body = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
 
-function setup(html: string, href: string, settings = {}) {
+function setup(html: string, href: string, settings = {}, extra: { hasProfile?: boolean; fetchPage?: (u: string) => Promise<string | null> } = {}) {
   document.body.innerHTML = body(html);
   let url = new URL(href);
   const calls: BgRequest[] = [];
   const send = vi.fn(async (req: BgRequest): Promise<BgResponse> => {
     calls.push(req);
-    if (req.kind === 'getState') return { ok: true, data: { settings: { ...DEFAULT_SETTINGS, ...settings }, hasProfile: true, profileVersion: 'v1', host: { connected: true, error: null } } };
+    if (req.kind === 'getState') return { ok: true, data: { settings: { ...DEFAULT_SETTINGS, acknowledgedPrivacy: true, ...settings }, hasProfile: extra.hasProfile ?? true, profileVersion: 'v1', host: { connected: true, error: null } } };
     if (req.kind === 'lookup') return { ok: true, data: Object.fromEntries(req.jobs.map((j) => [j.key, { state: 'not-analyzed' } satisfies JobStatus])) };
     return { ok: true, data: true };
   });
-  const c = new Controller({ doc: document, getUrl: () => url, send: send as never, openSettings: () => {}, debounceMs: 5 });
+  const c = new Controller({ doc: document, getUrl: () => url, send: send as never, openSettings: () => {}, debounceMs: 5, bulkDelayMs: 1, bulkWaitMs: 300, fetchPage: extra.fetchPage ?? (async () => null) });
   return { c, calls, setUrl: (u: string) => { url = new URL(u); } };
 }
 const badges = () => document.querySelectorAll('[data-jm-badge]');
@@ -154,6 +154,75 @@ describe('left list of analyzed jobs', () => {
     const { c } = setup(fx('greenhouse/detail.html'), 'https://boards.greenhouse.io/hooli/jobs/4001');
     await c.start();
     expect(document.querySelectorAll('[data-jm-list]').length).toBe(0); // greenhouse detail has no listing cards
+    c.stop();
+  });
+});
+
+
+describe('Analyze all', () => {
+  const listBtn = () => [...document.querySelector('[data-jm-list]')!.shadowRoot!.querySelectorAll<HTMLButtonElement>('.body .btn')];
+  const find = (re: RegExp) => listBtn().find((b) => re.test(b.textContent ?? ''));
+  const analyzeKeys = (calls: BgRequest[]) => calls.filter((x) => x.kind === 'analyze').map((x: any) => x.key);
+
+  it('LinkedIn: clicks each card, reads the detail pane, queues every job, then restores the original selection (needs a confirming 2nd click)', async () => {
+    const href = 'https://www.linkedin.com/jobs/search/?currentJobId=3801234567';
+    const { c, calls, setUrl } = setup(fx('linkedin/listing.html'), href);
+    // simulate LinkedIn's SPA: clicking a card swaps the detail pane + URL
+    const titles: Record<string, string> = { '3801234567': 'Senior Software Engineer', '3809876543': 'Staff Platform Engineer', '3805550000': 'Data Engineer' };
+    const clicks: string[] = [];
+    document.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault(); const id = /(\d{10})/.exec(a.getAttribute('href')!)![1]; clicks.push(id);
+      setUrl(`https://www.linkedin.com/jobs/search/?currentJobId=${id}`);
+      document.querySelector('.job-details-jobs-unified-top-card__job-title')!.textContent = titles[id];
+      document.querySelector('#job-details')!.textContent = `${titles[id]}. ` + 'We build payment APIs with TypeScript, Go and Kubernetes. '.repeat(6);
+    }));
+    await c.start();
+    expect(find(/Analyze all \(3\)/)).toBeTruthy();
+    find(/Analyze all/)!.click();                       // 1st click only asks for confirmation
+    expect(analyzeKeys(calls)).toHaveLength(0);
+    expect(find(/Click again to confirm/)).toBeTruthy();
+    find(/Click again/)!.click();
+    for (let i = 0; i < 60 && analyzeKeys(calls).length < 3; i++) await wait(20);
+    await wait(30);
+    expect(analyzeKeys(calls).sort()).toEqual(['linkedin:3801234567', 'linkedin:3805550000', 'linkedin:3809876543']);
+    const first = calls.find((x) => x.kind === 'analyze') as any;
+    expect(first.input.description.length).toBeGreaterThan(200);
+    expect(clicks.at(-1)).toBe('3801234567');            // original selection restored
+    c.stop();
+  });
+
+  it('other sites: same-origin fetch + adapter, no navigation', async () => {
+    const detail = fx('greenhouse/detail.html');
+    const fetched: string[] = [];
+    const { c, calls } = setup(fx('greenhouse/listing.html'), 'https://boards.greenhouse.io/hooli', {}, { fetchPage: async (u) => { fetched.push(u); return detail; } });
+    await c.start();
+    const n = document.querySelectorAll('[data-jm-badge]').length;
+    expect(n).toBe(3);
+    find(/Analyze all/)!.click(); find(/Click again/)!.click();
+    for (let i = 0; i < 60 && analyzeKeys(calls).length < n; i++) await wait(20);
+    expect(analyzeKeys(calls)).toHaveLength(3);
+    expect(fetched.every((u) => u.startsWith('https://boards.greenhouse.io/'))).toBe(true);
+    c.stop();
+  });
+
+  it('refuses without a profile (no clicks, no AI requests)', async () => {
+    const { c, calls } = setup(fx('greenhouse/listing.html'), 'https://boards.greenhouse.io/hooli', {}, { hasProfile: false, fetchPage: async () => { throw new Error('must not fetch'); } });
+    await c.start();
+    find(/Analyze all/)!.click(); find(/Click again/)!.click(); await wait(40);
+    expect(analyzeKeys(calls)).toHaveLength(0);
+    expect(document.querySelector('[data-jm-list]')!.shadowRoot!.textContent).toContain('Create your profile');
+    c.stop();
+  });
+
+  it('Stop button halts collection', async () => {
+    let fetches = 0;
+    const { c, calls } = setup(fx('greenhouse/listing.html'), 'https://boards.greenhouse.io/hooli', {}, { fetchPage: async () => { fetches++; await wait(40); return fx('greenhouse/detail.html'); } });
+    await c.start();
+    find(/Analyze all/)!.click(); find(/Click again/)!.click();
+    await wait(10); find(/Stop/)!.click();
+    await wait(200);
+    expect(fetches).toBeLessThan(3);
+    expect(analyzeKeys(calls).length).toBeLessThan(3);
     c.stop();
   });
 });
