@@ -58,6 +58,13 @@ const CARD_SELS = ['li[data-occludable-job-id]', 'div[data-job-id]', 'li.jobs-se
 export const linkedin: SiteAdapter = {
   id: 'linkedin',
   matches: (u) => /(^|\.)linkedin\.com$/.test(u.hostname) && u.pathname.startsWith('/jobs'),
+  /** LinkedIn virtualizes its result list: placeholders already carry the job id before the card content renders. */
+  listKeys(doc) {
+    const ids = new Set<string>();
+    doc.querySelectorAll<HTMLElement>('[data-occludable-job-id],[data-job-id],[data-entity-urn*="jobPosting"]').forEach((e) => { const id = cardId(e); if (id) ids.add(id); });
+    doc.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]').forEach((a) => { const id = idFromHref(a.getAttribute('href')); if (id) ids.add(id); });
+    return [...ids].map((id) => `linkedin:${id}`);
+  },
   extractCards(doc, url) {
     const seen = new Map<string, JobCard>();
     const add = (el: HTMLElement) => {

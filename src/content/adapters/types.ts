@@ -7,4 +7,6 @@ export interface SiteAdapter {
   matches(url: URL): boolean;
   extractCards(doc: Document, url: URL): JobCard[];
   extractDetail(doc: Document, url: URL): DetailJob | null;
+  /** Optional: job keys present in the page markup even if their cards are not rendered yet (virtualized lists). */
+  listKeys?(doc: Document): string[];
 }

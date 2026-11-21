@@ -96,3 +96,13 @@ describe('profile versioning', () => {
     expect(await profileVersionOf({ a: 1 })).not.toBe(await profileVersionOf({ a: 2 }));
   });
 });
+
+describe('language level parsing', () => {
+  it('understands "C1 (fluent)" and compares levels', async () => {
+    const j = ai({ requirements: { ...ai().requirements, languages: [{ language: 'German', level: 'C1 (fluent)', required: true, explicit: true, evidence: null }] } });
+    const low = await run(profile({ languages: [{ language: 'German', level: 'A2' }] }), null, j);
+    expect(low.missingRequirements.some((m) => m.startsWith('German'))).toBe(true);
+    const ok = await run(profile({ languages: [{ language: 'German', level: 'native' }] }), null, j);
+    expect(ok.matchedRequirements.some((m) => m.startsWith('German'))).toBe(true);
+  });
+});

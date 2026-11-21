@@ -54,7 +54,15 @@ const LANG_RANK: Record<string, number> = {
   a1: 1, a2: 2, b1: 3, b2: 4, c1: 5, c2: 6, basic: 2, elementary: 2, beginner: 1, intermediate: 3, conversational: 3, 'professional working': 4,
   professional: 4, advanced: 5, fluent: 5, 'full professional': 5, bilingual: 6, native: 6, 'native or bilingual': 6,
 };
-const langRank = (l: string | null) => (l ? LANG_RANK[l.toLowerCase().trim()] ?? null : null);
+const langRank = (l: string | null) => {
+  if (!l) return null;
+  const t = l.toLowerCase().trim();
+  if (LANG_RANK[t] != null) return LANG_RANK[t];
+  const cefr = /\b([abc][12])\b/.exec(t); // e.g. "C1 (fluent)"
+  if (cefr) return LANG_RANK[cefr[1]];
+  const word = Object.keys(LANG_RANK).sort((a, b) => b.length - a.length).find((k) => new RegExp(`\\b${k}\\b`).test(t));
+  return word ? LANG_RANK[word] : t.includes('good') ? 4 : null;
+};
 
 // ---------- requirement evaluation ----------
 function evalRequirement(

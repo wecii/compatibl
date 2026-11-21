@@ -4,6 +4,7 @@ import { hasEnoughContent } from '../shared/normalize';
 import { pickAdapter, type DetailJob, type JobCard } from './adapters';
 import { Badge, Panel } from './ui/widgets';
 
+const EMPTY_INPUT: JobExtractionInput = { platform: '', url: '', jobKey: null, title: null, company: null, location: null, workModel: null, employmentType: null, seniority: null, salaryText: null, applyUrl: null, description: '', compensation: null };
 export type Send = <T = unknown>(req: BgRequest) => Promise<BgResponse<T>>;
 export interface ControllerEnv { doc: Document; getUrl(): URL; send: Send; openSettings(): void; debounceMs?: number }
 
@@ -93,7 +94,13 @@ export class Controller {
       fresh.push(c);
     }
     for (const [k, b] of this.badges) if (!live.has(k) || !b.host.isConnected) { b.destroy(); this.badges.delete(k); this.cards.delete(k); }
-    if (fresh.length) await this.lookup(fresh.map((c) => ({ key: c.key, input: c.input })));
+    // Resolve cached status for EVERY job id in the page markup right away (also not-yet-rendered virtualized cards),
+    // so a badge shows the correct state the moment its card appears.
+    const known = new Set(fresh.map((c) => c.key));
+    const pre = (adapter.listKeys?.(this.env.doc) ?? []).filter((k) => !known.has(k) && !this.statuses.has(k) && !this.inputs.has(k)).slice(0, 200);
+    for (const k of pre) this.inputs.set(k, { ...EMPTY_INPUT, platform: adapter.id, url: url.href, jobKey: k.split(':')[1] ?? null });
+    const batch = [...fresh.map((c) => ({ key: c.key, input: c.input })), ...pre.map((k) => ({ key: k, input: this.inputs.get(k)! }))];
+    if (batch.length) await this.lookup(batch);
 
     // detail panel
     if (!detail) { this.titleBadge?.destroy(); this.titleBadge = null; if (this.panel && !this.env.doc.contains(this.panel.host)) { this.panel = null; this.detailKey = null; } return; }

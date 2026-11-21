@@ -114,3 +114,16 @@ describe('Controller on detail pages', () => {
     c.stop();
   });
 });
+
+describe('prefetch of virtualized listing ids', () => {
+  it('looks up cached status for placeholder cards (id only, no content yet) in the same batch', async () => {
+    const href = 'https://www.linkedin.com/jobs/search/?currentJobId=3801234567';
+    const { c, calls } = setup(fx('linkedin/listing.html') .replace('</ul>', '<li data-occludable-job-id="777001"></li><li data-occludable-job-id="777002"></li></ul>'), href);
+    await c.start();
+    const keys = calls.filter((x) => x.kind === 'lookup').flatMap((x: any) => x.jobs.map((j: any) => j.key));
+    expect(keys).toContain('linkedin:777001');
+    expect(keys).toContain('linkedin:777002');
+    expect(badges().length).toBe(3); // no badge for cards without content
+    c.stop();
+  });
+});
