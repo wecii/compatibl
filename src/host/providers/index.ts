@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ProviderInfo, Request } from '../../shared/protocol';
+import type { ProviderInfo, Request, Trace, Usage } from '../../shared/protocol';
 import { JobNormalizationAISchema, MatchAnalysisSchema, ResumeParseAISchema } from '../../shared/schemas';
 import { HostError } from '../common';
 import type { HostConfig } from '../config';
@@ -23,13 +23,24 @@ const SCHEMAS: Record<Task, z.ZodType> = {
 
 type AiRequest = Extract<Request, { type: Task }>;
 
-/** Run an AI task and return strictly validated output (never pass-through). */
-export async function runTask(provider: AIProvider, req: AiRequest, signal: AbortSignal): Promise<unknown> {
+const CAP = 200_000; // keep Native Messaging responses far below the 1 MB host→browser limit
+const cap = (t: string) => (t.length > CAP ? `${t.slice(0, CAP)}\n…[truncated ${t.length - CAP} chars]` : t);
+
+/** Run an AI task; returns strictly validated output plus the exact exchange (for the UI's "conversation" view). */
+export async function runTaskTraced(provider: AIProvider, req: AiRequest, signal: AbortSignal, onStart?: (prompt: string) => void): Promise<{ data: unknown; trace: Trace }> {
   const prompt = req.type === 'normalizeJob' ? normalizeJobPrompt(req.input)
     : req.type === 'analyzeMatch' ? analyzeMatchPrompt(req.job, req.profile) : parseResumePrompt(req.text);
   const schema = SCHEMAS[req.type];
-  const raw = await provider.run(req.type, prompt, toJsonSchema(schema), signal, { model: req.model });
+  onStart?.(cap(prompt));
+  const t0 = Date.now(); let usage: Usage | null = null;
+  const raw = await provider.run(req.type, prompt, toJsonSchema(schema), signal, { model: req.model, onUsage: (u) => { usage = u; } });
   const v = strictParse(schema, raw);
   if (!v.ok) throw new HostError('INVALID_OUTPUT', `provider output failed validation: ${v.message}`);
-  return v.data;
+  let response: string | null = null; try { response = cap(JSON.stringify(raw, null, 2)); } catch { /* ignore */ }
+  return { data: v.data, trace: { provider: provider.id, model: req.model ?? null, prompt: cap(prompt), response, usage, durationMs: Date.now() - t0 } };
+}
+
+/** Run an AI task and return strictly validated output (never pass-through). */
+export async function runTask(provider: AIProvider, req: AiRequest, signal: AbortSignal): Promise<unknown> {
+  return (await runTaskTraced(provider, req, signal)).data;
 }

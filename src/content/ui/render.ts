@@ -1,4 +1,4 @@
-import type { JobStatus } from '../../shared/messages';
+import type { ConvoStep, JobStatus } from '../../shared/messages';
 import type { JobMatchResult } from '../../shared/schemas';
 import { h } from './dom';
 
@@ -82,4 +82,39 @@ function jobInfo(j: import('../../shared/schemas').NormalizedJob): HTMLElement {
     h('h4', {}, 'Must have'), list(j.requirements.mustHave.map((r) => `${r.text}${r.explicit ? '' : ' (inferred)'}`)),
     h('h4', {}, 'Nice to have'), list(j.requirements.niceToHave.map((r) => `${r.text}${r.explicit ? '' : ' (inferred)'}`)),
     h('h4', {}, 'Responsibilities'), list(j.responsibilities));
+}
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+export function totalUsage(steps: ConvoStep[]) {
+  const t = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, cost: 0, hasCost: false, reported: 0 };
+  for (const s of steps) if (s.usage) {
+    t.reported++; t.input += s.usage.inputTokens; t.output += s.usage.outputTokens; t.cacheRead += s.usage.cacheReadTokens; t.cacheCreation += s.usage.cacheCreationTokens;
+    if (s.usage.costUsd != null) { t.cost += s.usage.costUsd; t.hasCost = true; }
+  }
+  return t;
+}
+
+/** "Show conversation": what was sent to / returned by the AI CLI, plus total token usage. */
+export function convoView(steps: ConvoStep[], expanded: Set<string>, rerender: () => void): HTMLElement {
+  const root = h('div');
+  if (!steps.length) return h('div', {}, h('p', { class: 'mut' }, 'No AI conversation recorded for this job in this browser session (results served from cache make no AI call). Use Reanalyze to run it again.'));
+  const t = totalUsage(steps);
+  const total = t.input + t.output + t.cacheRead + t.cacheCreation;
+  root.append(h('div', { class: 'alert', style: 'color:var(--fg);border-color:var(--bd);background:var(--card)', 'aria-live': 'polite' },
+    h('strong', {}, `Total tokens: ${t.reported ? fmt(total) : '—'}`),
+    h('div', { class: 'mut' }, t.reported ? `in ${fmt(t.input)} · out ${fmt(t.output)} · cache read ${fmt(t.cacheRead)} · cache write ${fmt(t.cacheCreation)}${t.hasCost ? ` · ≈ $${t.cost.toFixed(4)}` : ''}` : 'Token usage not reported by this provider.')));
+  for (const s of steps) {
+    const label = s.stage === 'normalize' ? '1 · Extract job → structured data' : '2 · Compare job with your profile';
+    const u = s.usage;
+    root.append(h('h4', {}, label),
+      h('div', { class: 'mut' }, `${s.provider}${s.model ? ` (${s.model})` : ''} · ${s.status === 'running' ? 'waiting for response…' : s.status === 'error' ? `failed: ${s.error}` : `${((s.durationMs ?? 0) / 1000).toFixed(1)} s`}${u ? ` · ${fmt(u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheCreationTokens)} tokens` : ''}`),
+      block(`${s.stage}-p`, '→ Sent to the model', s.prompt ?? '(not sent yet)', expanded, rerender),
+      block(`${s.stage}-r`, '← Returned by the model', s.response ?? (s.status === 'running' ? '(waiting…)' : '(no output)'), expanded, rerender));
+  }
+  root.append(h('p', { class: 'mut' }, 'Kept only in this browser session (not written to disk).'));
+  return root;
+}
+function block(id: string, title: string, text: string, expanded: Set<string>, _rerender: () => void): HTMLElement {
+  return h('details', { open: expanded.has(id), ontoggle: (e: Event) => { const d = e.target as HTMLDetailsElement; if (d.open) expanded.add(id); else expanded.delete(id); } },
+    h('summary', {}, `${title} (${fmt(text.length)} chars)`), h('pre', { class: 'pre' }, text));
 }

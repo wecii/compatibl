@@ -8,7 +8,7 @@ if (!window.__jobmatchLoaded && window.top === window) {
   const send = <T,>(req: BgRequest) =>
     chrome.runtime.sendMessage(req).catch((e: Error): BgResponse<T> => ({ ok: false, error: { code: 'INTERNAL', message: e.message } })) as Promise<BgResponse<T>>;
   const c = new Controller({ doc: document, getUrl: () => new URL(location.href), send, openSettings: () => void chrome.runtime.sendMessage({ kind: 'getState' }).then(() => chrome.runtime.sendMessage({ kind: 'openOptions' })) });
-  chrome.runtime.onMessage.addListener((m: BgPush) => { if (m?.kind === 'status' || m?.kind === 'settings') c.onPush(m); });
+  chrome.runtime.onMessage.addListener((m: BgPush) => { if (m?.kind === 'status' || m?.kind === 'settings' || m?.kind === 'convo') c.onPush(m); });
   const boot = () => void c.start().catch((e) => console.error('[jobmatch] start failed', e));
   if (document.body) boot(); else document.addEventListener('DOMContentLoaded', boot, { once: true });
 }

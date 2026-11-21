@@ -1,4 +1,4 @@
-import type { BgPush, BgRequest, BgResponse, JobStatus, StateInfo } from '../shared/messages';
+import type { BgPush, BgRequest, BgResponse, ConvoStep, JobStatus, StateInfo } from '../shared/messages';
 import type { JobExtractionInput } from '../shared/schemas';
 import { hasEnoughContent } from '../shared/normalize';
 import { pickAdapter, type DetailJob, type JobCard } from './adapters';
@@ -49,6 +49,7 @@ export class Controller {
 
   onPush(p: BgPush) {
     if (p.kind === 'status') this.setStatus(p.key, p.status);
+    else if (p.kind === 'convo') { if (p.key === this.detailKey) this.panel?.setConvo(p.steps); }
     else {
       if (this.state) this.state = { ...this.state, settings: p.settings, profileVersion: p.profileVersion };
       this.applyFilter();
@@ -103,6 +104,7 @@ export class Controller {
       this.env.doc.body.append(this.panel.host);
       this.detailKey = detail.key;
       this.panel.set(this.statuses.get(detail.key) ?? { state: 'not-analyzed' });
+      void this.env.send<ConvoStep[]>({ kind: 'getConvo', key: detail.key }).then((r) => { if (r.ok && this.panel && this.detailKey === detail!.key) this.panel.setConvo(r.data); });
       await this.lookup([{ key: detail.key, input: detail.input }]);
       await this.maybeAuto(detail.key);
     } else if (descChanged) { await this.lookup([{ key: detail.key, input: detail.input }]); await this.maybeAuto(detail.key); }

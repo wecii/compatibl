@@ -5,7 +5,7 @@ import { HostError } from './common';
 import { loadConfig, type HostConfig } from './config';
 import { FrameDecoder, FrameError, MAX_OUTGOING_BYTES, encodeMessage } from './framing';
 import { TaskQueue } from './queue';
-import { createProviders, discoverAll, runTask } from './providers';
+import { createProviders, discoverAll, runTaskTraced } from './providers';
 
 export const HOST_VERSION = '0.1.0';
 
@@ -40,8 +40,9 @@ export function startHost(input: Readable, output: Writable, opts: HostOptions =
         case 'cancel': return succeed(req.id, { type: 'cancel', cancelled: queue.cancel(req.target) });
         default: {
           const provider = providers[req.provider];
-          const result = await queue.enqueue(req.id, (signal) => runTask(provider, req, signal), timeoutMs);
-          return succeed(req.id, { type: req.type, result, provider: req.provider } as ResponseData);
+          const { data, trace } = await queue.enqueue(req.id, (signal) =>
+            runTaskTraced(provider, req, signal, (prompt) => output.write(encodeMessage({ v: PROTOCOL_VERSION, id: req.id, event: 'start', provider: req.provider, model: req.model ?? null, prompt }))), timeoutMs);
+          return succeed(req.id, { type: req.type, result: data, provider: req.provider, trace } as ResponseData);
         }
       }
     } catch (e) {

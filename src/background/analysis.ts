@@ -1,5 +1,6 @@
 import { computeMatch } from '../shared/matching';
-import type { JobStatus } from '../shared/messages';
+import type { ConvoStep, JobStatus } from '../shared/messages';
+import type { Trace } from '../shared/protocol';
 import { buildNormalizedJob, hasEnoughContent, inputContentHash } from '../shared/normalize';
 import type { JobExtractionInput, JobMatchResult, NormalizedJob, UserProfile } from '../shared/schemas';
 import type { Settings } from '../shared/settings';
@@ -11,6 +12,7 @@ interface Task {
   reqIds: Set<string>; cancelled: boolean; seq: number;
 }
 type Emit = (key: string, status: JobStatus) => void;
+type EmitConvo = (key: string, steps: ConvoStep[]) => void;
 
 export interface Ctx { settings: Settings; profile: { profile: UserProfile; version: string } | null }
 
@@ -19,7 +21,35 @@ export class AnalysisManager {
   private queue: Task[] = [];
   private running = new Map<string, Task>();
   private seq = 0;
-  constructor(private native: NativeClient, private getCtx: () => Promise<Ctx>, private emit: Emit) {}
+  private convos = new Map<string, ConvoStep[]>();
+  constructor(private native: NativeClient, private getCtx: () => Promise<Ctx>, private emit: Emit, private emitConvo: EmitConvo = () => {}) {}
+
+  /** Latest conversation for a job (memory, falling back to chrome.storage.session; never persisted to disk). */
+  async getConvo(key: string): Promise<ConvoStep[]> {
+    const m = this.convos.get(key); if (m) return m;
+    try { const { convos } = (await chrome.storage.session.get('convos')) as { convos?: Record<string, ConvoStep[]> }; return convos?.[key] ?? []; } catch { return []; }
+  }
+  private async persistConvo(key: string) {
+    try {
+      const { convos } = (await chrome.storage.session.get('convos')) as { convos?: Record<string, ConvoStep[]> };
+      const all = { ...(convos ?? {}), [key]: this.convos.get(key) ?? [] };
+      const keys = Object.keys(all); for (const k of keys.slice(0, Math.max(0, keys.length - 12))) delete all[k]; // keep the 12 most recent jobs
+      await chrome.storage.session.set({ convos: all });
+    } catch { /* storage.session unavailable (tests) */ }
+  }
+  /** Run one host request while recording prompt (as soon as it starts) → response/usage (when done). */
+  private async traced<T extends 'normalizeJob' | 'analyzeMatch'>(key: string, stage: ConvoStep['stage'], provider: string, model: string | null, id: string, req: Parameters<NativeClient['request']>[0]) {
+    const steps = [...(this.convos.get(key)?.filter((s) => s.stage !== stage) ?? [])];
+    const step: ConvoStep = { stage, provider, model, startedAt: new Date().toISOString(), status: 'running', prompt: null, response: null, usage: null, durationMs: null, error: null };
+    steps.push(step); this.convos.set(key, steps); this.emitConvo(key, steps);
+    try {
+      const res = await this.native.request<T>({ ...req, id } as never, 180_000, (e) => { step.prompt = e.prompt; this.emitConvo(key, steps); });
+      const tr = (res as { trace?: Trace }).trace;
+      Object.assign(step, { status: 'done', prompt: tr?.prompt ?? step.prompt, response: tr?.response ?? null, usage: tr?.usage ?? null, durationMs: tr?.durationMs ?? null });
+      return res;
+    } catch (e) { Object.assign(step, { status: 'error', error: (e as Error).message }); throw e; }
+    finally { this.emitConvo(key, steps); void this.persistConvo(key); }
+  }
 
   /** Cached status only; never starts AI work. */
   async lookup(key: string, input: JobExtractionInput): Promise<JobStatus> {
@@ -60,7 +90,7 @@ export class AnalysisManager {
     const qi = this.queue.findIndex((t) => t.key === key);
     if (qi >= 0) { this.queue.splice(qi, 1); this.emit(key, { state: 'not-analyzed' }); }
     const r = this.running.get(key);
-    if (r) { r.cancelled = true; for (const id of r.reqIds) this.native.cancel(id); }
+    if (r) { r.cancelled = true; for (const id of r.reqIds) { this.native.cancel(id); this.native.cancel(`${id}:m`); } }
   }
 
   private async pump() {
@@ -96,12 +126,13 @@ export class AnalysisManager {
       const m = await store.getMatch(mKey); const j = m && (await store.getJob(t.key, hash));
       if (m && j) return { state: 'done', result: m, job: j, cached: true };
     }
+    this.convos.delete(t.key); // a new run starts a fresh conversation view
     // 1. normalise (only when content changed / forced)
     let job = t.force ? null : await store.getJob(t.key, hash);
     if (!job) {
       this.emit(t.key, { state: 'analyzing', stage: 'normalizing' });
       const id = [...t.reqIds][0];
-      const res = await this.native.request<'normalizeJob'>({ type: 'normalizeJob', id, provider: settings.provider, model: settings.model, input: t.input });
+      const res = await this.traced<'normalizeJob'>(t.key, 'normalize', settings.provider, settings.model, id, { type: 'normalizeJob', provider: settings.provider, model: settings.model, input: t.input });
       if (t.cancelled) throw new HostError('CANCELLED', 'cancelled');
       job = await buildNormalizedJob(t.key, t.input, res.result);
       await store.putJob(job);
@@ -110,7 +141,7 @@ export class AnalysisManager {
     let analysis = t.force ? null : await store.getAnalysis(aKey);
     if (!analysis) {
       this.emit(t.key, { state: 'analyzing', stage: 'matching' });
-      const res = await this.native.request<'analyzeMatch'>({ type: 'analyzeMatch', provider: settings.provider, model: settings.model, job, profile: profile.profile });
+      const res = await this.traced<'analyzeMatch'>(t.key, 'match', settings.provider, settings.model, [...t.reqIds][0] + ':m', { type: 'analyzeMatch', provider: settings.provider, model: settings.model, job, profile: profile.profile });
       if (t.cancelled) throw new HostError('CANCELLED', 'cancelled');
       analysis = res.result;
       await store.putAnalysis(aKey, job.id, profile.version, analysis);

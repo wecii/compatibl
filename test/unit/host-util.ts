@@ -20,10 +20,12 @@ export class HostClient {
   private dec = new FrameDecoder();
   private waiters = new Map<string, (r: any) => void>();
   stderr = '';
+  /** progress events (e.g. `start` with the prompt) received before the final response */
+  events: any[] = [];
   constructor(hostFile: string, env: Record<string, string> = {}, config?: object) {
     if (config) writeFileSync(path.join(path.dirname(hostFile), 'config.json'), JSON.stringify(config));
     this.child = spawn(process.execPath, [hostFile], { env: { PATH: process.env.PATH, JOBMATCH_CLAUDE_PATH: MOCK, JOBMATCH_CODEX_PATH: MOCK, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
-    this.child.stdout!.on('data', (d) => { for (const m of this.dec.push(d) as any[]) this.waiters.get(m.id)?.(m); });
+    this.child.stdout!.on('data', (d) => { for (const m of this.dec.push(d) as any[]) { if (m.event) { this.events.push(m); continue; } this.waiters.get(m.id)?.(m); } });
     this.child.stderr!.on('data', (d) => (this.stderr += d));
   }
   /** Send; resolves with the response for req.id. */

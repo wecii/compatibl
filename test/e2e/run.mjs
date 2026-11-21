@@ -87,6 +87,16 @@ try {
     await page.waitForFunction(() => /\d+% — /.test(document.querySelector('[data-jm-badge="linkedin:3801234567"]')?.shadowRoot?.textContent ?? ''), null, { timeout: 5000 });
     assert.equal(invocations(), 3, 'resume parse + one normalize + one match CLI call');
   });
+  await step('"Show conversation": prompt sent, raw response and total tokens are visible', async () => {
+    await page.locator('[data-jm-panel] button:has-text("Show conversation")').click();
+    const txt = await page.locator('[data-jm-panel] .body').innerText();
+    assert.match(txt, /Total tokens: 3,\d{3}/, JSON.stringify(txt.slice(0, 500))); // 2 calls x (1200+300+50+10)
+    assert.match(txt, /≈ \$0\.0024/);
+    await page.locator('[data-jm-panel] summary:has-text("Sent to the model")').first().click();
+    const pre = await page.locator('[data-jm-panel] pre.pre').first().innerText();
+    assert.match(pre, /TASK: normalizeJob/);
+    await page.locator('[data-jm-panel] button:has-text("Hide conversation")').click();
+  });
   await step('badge popover opens with details', async () => {
     await page.locator('[data-jm-badge="linkedin:3801234567"] .badge').click();
     await page.locator('[data-jm-badge="linkedin:3801234567"] .pop').waitFor();

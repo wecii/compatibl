@@ -26,6 +26,15 @@ describe('host process (mock CLI)', () => {
       expect(a.data.result.requirementAssessments.map((x: any) => x.status)).toEqual(['match', 'gap']);
     });
   }
+  it('emits a start event with the prompt and returns trace (raw response, usage)', async () => {
+    const client = mk();
+    const r = await client.call({ id: 'tr1', type: 'parseResume', provider: 'claude', text: 'Jane Doe resume. Skills: TypeScript, Go. 8 years of experience.' });
+    expect(r.ok).toBe(true);
+    expect(client.events.find((e) => e.id === 'tr1')).toMatchObject({ event: 'start', provider: 'claude' });
+    expect(client.events.find((e) => e.id === 'tr1').prompt).toContain('TASK: parseResume');
+    expect(r.data.trace.usage).toMatchObject({ inputTokens: 1200, outputTokens: 300 });
+    expect(() => JSON.parse(r.data.trace.response)).not.toThrow();
+  });
   it('parseResume', async () => {
     const r = await mk().call({ id: 'r', type: 'parseResume', provider: 'claude', text: 'Senior Engineer\n8 years of TypeScript and AWS experience' });
     expect(r.data.result.skills).toEqual(expect.arrayContaining(['typescript', 'aws']));

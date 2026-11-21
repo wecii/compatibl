@@ -23,12 +23,17 @@ export type ErrorCode =
   | 'INVALID_OUTPUT' | 'CLI_ERROR' | 'QUEUE_FULL' | 'INTERNAL' | 'HOST_UNAVAILABLE';
 
 export interface ProviderInfo { id: string; available: boolean; path: string | null; version: string | null; detail: string | null }
+export interface Usage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number; costUsd: number | null }
+/** Exact exchange with the AI CLI for one request (prompt in, raw structured output back). */
+export interface Trace { provider: string; model: string | null; prompt: string; response: string | null; usage: Usage | null; durationMs: number }
+/** Sent by the host while a request is still running (before the final Response). */
+export interface HostEvent { v: 1; id: string; event: 'start'; provider: string; model: string | null; prompt: string }
 export type ResponseData =
   | { type: 'pong'; hostVersion: string; node: string }
   | { type: 'discover'; providers: ProviderInfo[] }
-  | { type: 'normalizeJob'; result: z.infer<typeof JobNormalizationAISchema>; provider: string }
-  | { type: 'analyzeMatch'; result: z.infer<typeof MatchAnalysisSchema>; provider: string }
-  | { type: 'parseResume'; result: z.infer<typeof ResumeParseAISchema>; provider: string }
+  | { type: 'normalizeJob'; result: z.infer<typeof JobNormalizationAISchema>; provider: string; trace?: Trace }
+  | { type: 'analyzeMatch'; result: z.infer<typeof MatchAnalysisSchema>; provider: string; trace?: Trace }
+  | { type: 'parseResume'; result: z.infer<typeof ResumeParseAISchema>; provider: string; trace?: Trace }
   | { type: 'cancel'; cancelled: boolean };
 
 export type Response =

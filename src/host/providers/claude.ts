@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import type { ProviderInfo } from '../../shared/protocol';
+import type { ProviderInfo, Usage } from '../../shared/protocol';
 import { HostError } from '../common';
 import { childEnv, resolveExecutable, type HostConfig } from '../config';
 import { runProcess } from '../proc';
@@ -38,6 +38,16 @@ export function parseClaudeEnvelope(stdout: string, stderr: string, code: number
   }
 }
 
+/** Token/cost usage from the claude JSON envelope (null when absent). */
+export function parseClaudeUsage(stdout: string): Usage | null {
+  try {
+    const env = JSON.parse(stdout.trim()); const u = env?.usage;
+    if (!u || typeof u !== 'object') return null;
+    const n = (x: unknown) => (typeof x === 'number' && isFinite(x) ? x : 0);
+    return { inputTokens: n(u.input_tokens), outputTokens: n(u.output_tokens), cacheReadTokens: n(u.cache_read_input_tokens), cacheCreationTokens: n(u.cache_creation_input_tokens), costUsd: typeof env.total_cost_usd === 'number' ? env.total_cost_usd : null };
+  } catch { return null; }
+}
+
 export class ClaudeProvider implements AIProvider {
   id = 'claude' as const;
   constructor(private env: NodeJS.ProcessEnv, private cfg: HostConfig) {}
@@ -58,6 +68,7 @@ export class ClaudeProvider implements AIProvider {
     const cwd = await mkdtemp(path.join(os.tmpdir(), 'jobmatch-claude-'));
     try {
       const r = await runProcess(exe, buildClaudeArgs(jsonSchema, opts.model), { stdin: prompt, cwd, env: childEnv(this.env), signal });
+      const usage = parseClaudeUsage(r.stdout); if (usage) opts.onUsage?.(usage);
       return parseClaudeEnvelope(r.stdout, r.stderr, r.code);
     } finally { rm(cwd, { recursive: true, force: true }).catch(() => {}); }
   }

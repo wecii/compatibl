@@ -1,4 +1,4 @@
-import type { ProviderInfo, ErrorCode } from './protocol';
+import type { ProviderInfo, ErrorCode, Usage } from './protocol';
 import type { JobExtractionInput, JobMatchResult, NormalizedJob, UserProfile } from './schemas';
 import type { Settings } from './settings';
 
@@ -10,6 +10,19 @@ export type JobStatus =
   | { state: 'preliminary'; reason: string } // only listing metadata is available
   | { state: 'failed'; code: ErrorCode | 'NO_PROFILE' | 'PRIVACY_NOT_ACKNOWLEDGED'; message: string }
   | { state: 'no-profile' };
+
+/** One exchange with the AI CLI, shown in the panel's "Show conversation" view. */
+export interface ConvoStep {
+  stage: 'normalize' | 'match';
+  provider: string; model: string | null;
+  startedAt: string;
+  status: 'running' | 'done' | 'error';
+  prompt: string | null;      // known as soon as the host starts the request
+  response: string | null;    // raw structured output returned by the CLI
+  usage: Usage | null;
+  durationMs: number | null;
+  error: string | null;
+}
 
 /** Messages sent to the background service worker (content scripts + options page). */
 export type BgRequest =
@@ -26,7 +39,8 @@ export type BgRequest =
   | { kind: 'lookup'; jobs: { key: string; input: JobExtractionInput }[] }
   /** Enqueue analysis. Higher priority first. force = reanalyze (bypass cache). */
   | { kind: 'analyze'; key: string; input: JobExtractionInput; priority: number; force?: boolean }
-  | { kind: 'cancel'; key: string };
+  | { kind: 'cancel'; key: string }
+  | { kind: 'getConvo'; key: string };
 
 export interface StateInfo {
   settings: Settings;
@@ -39,6 +53,7 @@ export type BgResponse<T = unknown> = { ok: true; data: T } | { ok: false; error
 /** Pushed from background to content scripts (tabs.sendMessage). */
 export interface StatusPush { kind: 'status'; key: string; status: JobStatus }
 export interface SettingsPush { kind: 'settings'; settings: Settings; profileVersion: string | null }
-export type BgPush = StatusPush | SettingsPush;
+export interface ConvoPush { kind: 'convo'; key: string; steps: ConvoStep[] }
+export type BgPush = StatusPush | SettingsPush | ConvoPush;
 
 export type { ProviderInfo };

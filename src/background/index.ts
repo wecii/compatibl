@@ -11,6 +11,8 @@ const subscribers = new Map<string, Set<number>>();
 const push = (tabId: number, msg: BgPush) => chrome.tabs.sendMessage(tabId, msg).catch(() => { /* tab gone */ });
 const manager = new AnalysisManager(native, async () => ({ settings: await store.getSettings(), profile: await store.getProfile() }), (key, status) => {
   for (const t of subscribers.get(key) ?? []) void push(t, { kind: 'status', key, status });
+}, (key, steps) => {
+  for (const t of subscribers.get(key) ?? []) void push(t, { kind: 'convo', key, steps });
 });
 chrome.tabs.onRemoved.addListener((id) => { for (const s of subscribers.values()) s.delete(id); });
 
@@ -51,6 +53,7 @@ async function handle(req: BgRequest, tabId: number | undefined): Promise<BgResp
       return ok(out);
     }
     case 'analyze': sub(req.key, tabId); manager.enqueue(req.key, req.input, req.priority, !!req.force, `${tabId ?? 0}:${req.key}:${Date.now()}`); return ok(true);
+    case 'getConvo': return ok(await manager.getConvo(req.key));
     case 'cancel': manager.cancel(req.key); return ok(true);
   }
 }
@@ -60,7 +63,7 @@ function broadcastSettings(settings: Awaited<ReturnType<typeof store.getSettings
 }
 
 /** Content scripts (sender.url is the web page) may only use page-facing requests; profile/settings/resume/cache stay extension-page only. */
-const CONTENT_ALLOWED = new Set<BgRequest['kind']>(['getState', 'lookup', 'analyze', 'cancel', 'openOptions']);
+const CONTENT_ALLOWED = new Set<BgRequest['kind']>(['getState', 'lookup', 'analyze', 'cancel', 'openOptions', 'getConvo']);
 chrome.runtime.onMessage.addListener((msg: BgRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || (!sender.url?.startsWith(chrome.runtime.getURL('')) && !CONTENT_ALLOWED.has(msg?.kind))) { sendResponse({ ok: false, error: { code: 'BAD_REQUEST', message: 'not permitted' } }); return false; }
   handle(msg, sender.tab?.id).then(sendResponse, (e) => sendResponse(fail(e)));

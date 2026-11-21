@@ -66,7 +66,7 @@ function emit(obj, isErr = false) {
     writeFileSync(argv[i + 1], JSON.stringify(obj));
     process.exit(0);
   }
-  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: obj }));
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: obj, total_cost_usd: 0.0012, usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 50, cache_creation_input_tokens: 10 } }));
   process.exit(0);
 }
 

@@ -1,8 +1,8 @@
-import type { ProviderInfo } from '../../shared/protocol';
+import type { ProviderInfo, Usage } from '../../shared/protocol';
 
 export type Task = 'normalizeJob' | 'analyzeMatch' | 'parseResume';
 
-export interface RunOptions { model?: string | null }
+export interface RunOptions { model?: string | null; /** called with token usage when the CLI reports it */ onUsage?: (u: Usage) => void }
 
 /** Low-level provider: runs one prompt with a JSON schema, returns parsed (unvalidated) JSON. */
 export interface AIProvider {
