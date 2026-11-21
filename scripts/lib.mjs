@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HOST_NAME = 'com.jobmatch.local_host';
 export const DIST = path.join(ROOT, 'dist');
+/** Browsers launch the host with their own TCC privileges: ~/Documents, ~/Desktop, ~/Downloads may be unreadable. Install outside them. */
+export const INSTALL_DIR = path.join(os.homedir(), 'Library/Application Support/JobMatchLocal/host');
 
 /** Chromium extension ID derived from the manifest "key" (base64 DER public key). */
 export function extensionIdFromKey(keyB64) {

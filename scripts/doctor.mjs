@@ -1,12 +1,12 @@
 // Diagnoses installation: build output, host registration per browser, native handshake, provider discovery.
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { DIST, HOST_NAME, browserTargets, extensionId, hostRoundTrip } from './lib.mjs';
+import { DIST, HOST_NAME, INSTALL_DIR, browserTargets, extensionId, hostRoundTrip } from './lib.mjs';
 
 const providersOnly = process.argv.includes('--providers');
 const ok = (m) => console.log(`  ✔ ${m}`); const bad = (m) => { console.log(`  ✘ ${m}`); failed = true; }; const info = (m) => console.log(`  • ${m}`);
 let failed = false;
-const wrapper = path.join(DIST, 'host/host.sh');
+const wrapper = path.join(INSTALL_DIR, 'host.sh');
 
 if (!providersOnly) {
   console.log('Build'); 
@@ -21,6 +21,8 @@ if (!providersOnly) {
     try {
       const m = JSON.parse(readFileSync(f, 'utf8'));
       accessSync(m.path, constants.X_OK);
+      if (m.path !== wrapper) bad(`${b.name}: manifest points to ${m.path}, expected ${wrapper} → npm run setup`);
+      if (/\/(Documents|Desktop|Downloads)\//.test(m.path)) bad(`${b.name}: host lives in a macOS-protected folder; the browser may be unable to run it → npm run setup`);
       m.allowed_origins?.includes(`chrome-extension://${id}/`) ? ok(`${b.name}: registered (${f})`) : bad(`${b.name}: allowed_origins does not include ${id} → npm run setup`);
     } catch (e) { bad(`${b.name}: manifest unusable (${e.message}) → npm run setup`); }
   }

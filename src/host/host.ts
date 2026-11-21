@@ -13,8 +13,9 @@ export interface HostOptions { env?: NodeJS.ProcessEnv; config?: HostConfig; hos
 
 /** Run the host loop on the given streams. Resolves when input ends. Logs never include payloads. */
 export function startHost(input: Readable, output: Writable, opts: HostOptions = {}): Promise<void> {
-  const env = opts.env ?? process.env;
   const cfg = { ...loadConfig(opts.hostDir ?? null), ...(opts.config ?? {}) };
+  // Browser-launched hosts have a bare environment: fill in the captured, non-secret provider settings (real env wins).
+  const env = { ...(cfg.env ?? {}), ...(opts.env ?? process.env) };
   const log = opts.log ?? (() => {});
   const providers = createProviders(env, cfg);
   const queue = new TaskQueue(cfg.concurrency ?? 2, 50);
