@@ -12,6 +12,47 @@ function cardId(el: HTMLElement): string | null {
   return idFromHref(el.querySelector<HTMLAnchorElement>('a[href*="/jobs/view/"]')?.getAttribute('href'));
 }
 
+/**
+ * Class-name-independent detection (LinkedIn ships obfuscated/changing classes): every link to /jobs/view/<id>
+ * identifies a job; its card is the highest ancestor that still contains exactly one distinct job id.
+ */
+function anchorCards(doc: Document): { id: string; element: HTMLElement; input: ReturnType<typeof emptyInput> }[] {
+  const out = new Map<string, { id: string; element: HTMLElement; input: ReturnType<typeof emptyInput> }>();
+  const links = [...doc.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]')];
+  const idsIn = (el: Element) => new Set([...el.querySelectorAll('a[href*="/jobs/view/"]')].map((a) => idFromHref(a.getAttribute('href'))).filter(Boolean));
+  for (const a of links) {
+    const id = idFromHref(a.getAttribute('href'));
+    if (!id || out.has(id)) continue;
+    if (a.closest('[data-jm-badge],[data-jm-panel]')) continue;
+    let el: HTMLElement = a;
+    for (let i = 0; i < 8; i++) {
+      const parent = el.parentElement;
+      if (!parent || parent === doc.body || parent.tagName === 'MAIN' || parent.tagName === 'UL' || parent.tagName === 'OL') break;
+      if (idsIn(parent).size > 1) break;
+      el = parent;
+    }
+    if (el === a) el = a.parentElement ?? a;
+    // visible text fragments of the card (leaf elements), de-duplicated (LinkedIn repeats the title for a11y)
+    const parts: string[] = [];
+    el.querySelectorAll('*').forEach((n) => {
+      if (n.children.length === 0 && !['SCRIPT', 'STYLE', 'svg', 'path'].includes(n.tagName)) {
+        const t = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (t && !/^(dismiss|promoted|viewed|easy apply|actively recruiting|be an early applicant)\b/i.test(t) && !parts.includes(t)) parts.push(t);
+      }
+    });
+    const title = ((a.getAttribute('aria-label') ?? '') || parts[0] || text(a) || '').replace(/\s+with verification$/i, '').trim();
+    if (!title) continue;
+    const rest = parts.filter((t) => t !== title && !title.includes(t));
+    const input = emptyInput('linkedin', `https://www.linkedin.com/jobs/view/${id}/`);
+    input.jobKey = id; input.title = title;
+    input.company = rest[0] ?? null;
+    input.location = rest[1] ?? null;
+    input.workModel = inferWorkModel(rest.slice(1, 4).join(' | '));
+    out.set(id, { id, element: el, input });
+  }
+  return [...out.values()];
+}
+
 const CARD_SELS = ['li[data-occludable-job-id]', 'div[data-job-id]', 'li.jobs-search-results__list-item', 'div.job-card-container', 'div.base-card.job-search-card', 'li.scaffold-layout__list-item'];
 
 export const linkedin: SiteAdapter = {
@@ -38,22 +79,18 @@ export const linkedin: SiteAdapter = {
     };
     try {
       for (const s of CARD_SELS) doc.querySelectorAll<HTMLElement>(s).forEach(add);
-      if (!seen.size) // fallback: bare anchors
-        doc.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]').forEach((a) => {
-          const el = a.closest<HTMLElement>('li,article,div.base-card') ;
-          if (el) add(el);
-        });
+      anchorCards(doc).forEach((c) => { if (!seen.has(c.id)) seen.set(c.id, { key: stableKey('linkedin', c.id, c.input.url), element: c.element, anchor: c.element, input: c.input }); });
     } catch { /* fail gracefully */ }
     return [...seen.values()];
   },
   extractDetail(doc, url) {
     try {
       const pane = first(doc, ['.jobs-search__job-details--container', '.jobs-search__job-details', '.jobs-details', '.job-view-layout', '.details-pane__content', 'main']) ?? doc.body;
-      const descEl = first(pane, ['.jobs-description__content', '.jobs-box__html-content', '#job-details', '.show-more-less-html__markup', '.description__text']);
+      const descEl = first(pane, ['.jobs-description__content', '.jobs-box__html-content', '#job-details', '.show-more-less-html__markup', '.description__text', '[class*="jobs-description"]', '[data-testid="expandable-text-box"]', '[componentkey*="JobDetails"]']) ?? first(doc, ['#job-details', '[class*="jobs-description"]', '[data-testid="expandable-text-box"]']);
       const description = htmlToText(descEl);
       if (description.length < 50) return null;
       const id = url.searchParams.get('currentJobId') ?? idFromHref(url.pathname) ?? pane.querySelector('[data-job-id]')?.getAttribute('data-job-id') ?? idFromHref(first(pane, ['a[href*="/jobs/view/"]'])?.getAttribute('href'));
-      const titleEl = first(pane, ['.job-details-jobs-unified-top-card__job-title', '.jobs-unified-top-card__job-title', '.top-card-layout__title', 'h1', 'h2']);
+      const titleEl = first(pane, ['.job-details-jobs-unified-top-card__job-title', 'a[href*="/jobs/view/"][aria-label]', '.jobs-unified-top-card__job-title', '.top-card-layout__title', 'h1', 'h2']);
       const input = emptyInput('linkedin', id ? `https://www.linkedin.com/jobs/view/${id}/` : url.toString());
       input.jobKey = id;
       input.title = text(titleEl);
