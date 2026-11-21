@@ -1,0 +1,225 @@
+import { z } from 'zod';
+import { JOB_SCHEMA_VERSION } from './constants';
+
+/**
+ * NOTE: schemas that are sent to an AI CLI as JSON Schema ("*AI" schemas) avoid `.optional()`
+ * and use `.nullable()` instead, so they are valid for strict structured-output modes.
+ */
+export const WorkModel = z.enum(['remote', 'hybrid', 'onsite', 'unknown']);
+export type WorkModel = z.infer<typeof WorkModel>;
+
+export const RequirementSchema = z.object({
+  text: z.string().max(400),
+  /** Canonical skill/technology names mentioned by this requirement (may be empty). */
+  skills: z.array(z.string().max(80)).max(12),
+  kind: z.enum(['skill', 'experience', 'education', 'certification', 'other']),
+  /** true = stated in the posting; false = inferred by the model. */
+  explicit: z.boolean(),
+  /** Verbatim quote from the posting supporting this requirement. */
+  evidence: z.string().max(400).nullable(),
+});
+export type Requirement = z.infer<typeof RequirementSchema>;
+
+export const LanguageRequirementSchema = z.object({
+  language: z.string().max(60),
+  level: z.string().max(40).nullable(), // CEFR (A1..C2) / "fluent" / "native" ...
+  required: z.boolean(),
+  explicit: z.boolean(),
+  evidence: z.string().max(400).nullable(),
+});
+export type LanguageRequirement = z.infer<typeof LanguageRequirementSchema>;
+
+export const ExperienceRequirementSchema = z.object({
+  area: z.string().max(120), // e.g. "software engineering", "Kubernetes"; "general" for total
+  minYears: z.number().min(0).max(60).nullable(),
+  maxYears: z.number().min(0).max(60).nullable(),
+  explicit: z.boolean(),
+  evidence: z.string().max(400).nullable(),
+});
+export type ExperienceRequirement = z.infer<typeof ExperienceRequirementSchema>;
+
+const MetadataAI = z.object({
+  title: z.string().max(300),
+  company: z.string().max(200).nullable(),
+  descriptionLanguage: z.string().max(40).nullable(),
+  seniority: z.string().max(60).nullable(),
+  employmentType: z.string().max(60).nullable(),
+});
+const LocationAI = z.object({
+  country: z.string().max(80).nullable(),
+  city: z.string().max(120).nullable(),
+  workModel: WorkModel,
+  remoteRestrictions: z.array(z.string().max(120)).max(10),
+});
+const CompensationAI = z.object({
+  minimum: z.number().nonnegative().nullable(),
+  maximum: z.number().nonnegative().nullable(),
+  currency: z.string().max(10).nullable(),
+  period: z.string().max(20).nullable(),
+});
+
+/** What the AI CLI returns when normalizing a job (strict-mode friendly). */
+export const JobNormalizationAISchema = z.object({
+  metadata: MetadataAI,
+  location: LocationAI,
+  requirements: z.object({
+    mustHave: z.array(RequirementSchema).max(40),
+    niceToHave: z.array(RequirementSchema).max(40),
+    languages: z.array(LanguageRequirementSchema).max(10),
+    experience: z.array(ExperienceRequirementSchema).max(15),
+  }),
+  responsibilities: z.array(z.string().max(400)).max(40),
+  compensation: CompensationAI,
+  /** 0..1 self-assessed extraction confidence. */
+  confidence: z.number().min(0).max(1),
+});
+export type JobNormalizationAI = z.infer<typeof JobNormalizationAISchema>;
+
+export const NormalizedJobSchema = JobNormalizationAISchema.extend({
+  schemaVersion: z.literal(JOB_SCHEMA_VERSION),
+  id: z.string(),
+  source: z.object({
+    platform: z.string(),
+    url: z.string(),
+    extractedAt: z.string(),
+    contentHash: z.string(),
+  }),
+  /** Which fields came from deterministic structured data (JSON-LD/DOM) vs. AI. */
+  fieldOrigin: z.record(z.string(), z.enum(['structured', 'ai'])),
+  rawDescription: z.string(),
+});
+export type NormalizedJob = z.infer<typeof NormalizedJobSchema>;
+
+/** Input assembled by a site adapter (deterministic extraction). */
+export const JobExtractionInputSchema = z.object({
+  platform: z.string(),
+  url: z.string(),
+  jobKey: z.string().nullable(),
+  title: z.string().nullable(),
+  company: z.string().nullable(),
+  location: z.string().nullable(),
+  workModel: WorkModel.nullable(),
+  employmentType: z.string().nullable(),
+  seniority: z.string().nullable(),
+  salaryText: z.string().nullable(),
+  applyUrl: z.string().nullable(),
+  /** Full description text (detail pages). Empty on listing cards. */
+  description: z.string(),
+  compensation: z
+    .object({ minimum: z.number().nullable(), maximum: z.number().nullable(), currency: z.string().nullable(), period: z.string().nullable() })
+    .nullable(),
+});
+export type JobExtractionInput = z.infer<typeof JobExtractionInputSchema>;
+
+// ---------------- Profile ----------------
+export const LanguageSkillSchema = z.object({ language: z.string(), level: z.string() }); // level: CEFR or fluent/native...
+export const HardConstraintsSchema = z.object({
+  allowedWorkModels: z.array(WorkModel).default([]), // empty = no constraint
+  allowedCountries: z.array(z.string()).default([]),
+  minSalary: z.number().nullable().default(null),
+  salaryCurrency: z.string().nullable().default(null),
+  excludedKeywords: z.array(z.string()).default([]),
+  excludedCompanies: z.array(z.string()).default([]),
+});
+export const UserProfileSchema = z.object({
+  currentRole: z.string().default(''),
+  yearsExperience: z.number().nullable().default(null),
+  seniority: z.string().default(''),
+  skills: z.array(z.string()).default([]),
+  frameworks: z.array(z.string()).default([]),
+  cloudPlatforms: z.array(z.string()).default([]),
+  architectureExperience: z.array(z.string()).default([]),
+  industries: z.array(z.string()).default([]),
+  languages: z.array(LanguageSkillSchema).default([]),
+  preferredRoles: z.array(z.string()).default([]),
+  preferredLocations: z.array(z.string()).default([]),
+  preferredWorkModels: z.array(WorkModel).default([]),
+  salaryExpectation: z.object({ amount: z.number().nullable().default(null), currency: z.string().nullable().default(null), period: z.string().nullable().default(null) }).default({ amount: null, currency: null, period: null }),
+  hardConstraints: HardConstraintsSchema.default(() => HardConstraintsSchema.parse({})),
+  /** Short professional summary / responsibilities done, used for role alignment. */
+  summary: z.string().default(''),
+  /** Per-skill years, when known. */
+  skillYears: z.record(z.string(), z.number()).default({}),
+});
+export type UserProfile = z.infer<typeof UserProfileSchema>;
+
+/** AI output when parsing resume text into a profile (strict-mode friendly). */
+export const ResumeParseAISchema = z.object({
+  currentRole: z.string(),
+  yearsExperience: z.number().nullable(),
+  seniority: z.string(),
+  skills: z.array(z.string()).max(80),
+  frameworks: z.array(z.string()).max(60),
+  cloudPlatforms: z.array(z.string()).max(30),
+  architectureExperience: z.array(z.string()).max(30),
+  industries: z.array(z.string()).max(30),
+  languages: z.array(LanguageSkillSchema).max(15),
+  preferredRoles: z.array(z.string()).max(15),
+  summary: z.string().max(1500),
+  skillYears: z.array(z.object({ skill: z.string(), years: z.number() })).max(60),
+});
+export type ResumeParseAI = z.infer<typeof ResumeParseAISchema>;
+
+// ---------------- Match ----------------
+export const AssessmentStatus = z.enum(['match', 'partial', 'gap', 'unknown']);
+export type AssessmentStatus = z.infer<typeof AssessmentStatus>;
+
+/** AI-assisted interpretation: judgments + evidence only. Never the final score. */
+export const MatchAnalysisSchema = z.object({
+  requirementAssessments: z
+    .array(z.object({
+      requirement: z.string().max(400), // must echo a requirement text from the job
+      status: AssessmentStatus,
+      evidence: z.string().max(400), // profile evidence or "" when unknown
+    }))
+    .max(100),
+  /** 0..1 alignment of job responsibilities with the profile's roles; null when not assessable. */
+  responsibilityAlignment: z.object({ score: z.number().min(0).max(1).nullable(), rationale: z.string().max(600) }),
+  strengths: z.array(z.string().max(300)).max(10),
+  concerns: z.array(z.string().max(300)).max(10),
+  confidence: z.number().min(0).max(1),
+});
+export type MatchAnalysis = z.infer<typeof MatchAnalysisSchema>;
+
+export const CATEGORIES = ['technical', 'experience', 'responsibilities', 'location', 'language'] as const;
+export type Category = (typeof CATEGORIES)[number];
+export type Weights = Record<Category, number>;
+
+export const ReqOutcome = z.object({
+  text: z.string(),
+  status: z.enum(['match', 'partial', 'gap', 'insufficient']),
+  source: z.enum(['deterministic', 'ai']),
+  evidence: z.string().nullable(),
+  importance: z.enum(['must', 'nice']),
+});
+export type ReqOutcome = z.infer<typeof ReqOutcome>;
+
+export const JobMatchResultSchema = z.object({
+  schemaVersion: z.number(),
+  jobId: z.string(),
+  profileVersion: z.string(),
+  configVersion: z.number(),
+  /** null when there is no usable evidence at all (never fabricated). */
+  overallScore: z.number().min(0).max(100).nullable(),
+  /** Score before hard-constraint cap. */
+  rawScore: z.number().min(0).max(100).nullable(),
+  capped: z.boolean(),
+  confidence: z.number().min(0).max(1),
+  label: z.enum(['strong', 'good', 'partial', 'weak', 'blocked', 'insufficient']),
+  categories: z.object({
+    technical: z.number().nullable(), experience: z.number().nullable(), responsibilities: z.number().nullable(),
+    location: z.number().nullable(), language: z.number().nullable(),
+  }),
+  weightsUsed: z.record(z.string(), z.number()),
+  matchedRequirements: z.array(z.string()),
+  missingRequirements: z.array(z.string()),
+  partialMatches: z.array(z.string()),
+  insufficientInfo: z.array(z.string()),
+  hardConstraintViolations: z.array(z.string()),
+  strengths: z.array(z.string()),
+  concerns: z.array(z.string()),
+  explanation: z.string(),
+  outcomes: z.array(ReqOutcome),
+  analyzedAt: z.string(),
+});
+export type JobMatchResult = z.infer<typeof JobMatchResultSchema>;

@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Controller } from '../../src/content/controller';
+import type { BgRequest, BgResponse, JobStatus } from '../../src/shared/messages';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings';
+
+const fx = (p: string) => readFileSync(join(__dirname, '../fixtures', p), 'utf8');
+const body = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+
+function setup(html: string, href: string, settings = {}) {
+  document.body.innerHTML = body(html);
+  let url = new URL(href);
+  const calls: BgRequest[] = [];
+  const send = vi.fn(async (req: BgRequest): Promise<BgResponse> => {
+    calls.push(req);
+    if (req.kind === 'getState') return { ok: true, data: { settings: { ...DEFAULT_SETTINGS, ...settings }, hasProfile: true, profileVersion: 'v1', host: { connected: true, error: null } } };
+    if (req.kind === 'lookup') return { ok: true, data: Object.fromEntries(req.jobs.map((j) => [j.key, { state: 'not-analyzed' } satisfies JobStatus])) };
+    return { ok: true, data: true };
+  });
+  const c = new Controller({ doc: document, getUrl: () => url, send: send as never, openSettings: () => {}, debounceMs: 5 });
+  return { c, calls, setUrl: (u: string) => { url = new URL(u); } };
+}
+const badges = () => document.querySelectorAll('[data-jm-badge]');
+const badgeText = (el: Element) => el.shadowRoot!.querySelector('.badge')!.textContent;
+const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+afterEach(() => { document.body.innerHTML = ''; });
+
+describe('Controller on LinkedIn listing', () => {
+  const href = 'https://www.linkedin.com/jobs/search/?currentJobId=3801234567';
+  it('injects one badge per card, shows "Not Analyzed" (no fabricated score), and never duplicates', async () => {
+    const { c, calls } = setup(fx('linkedin/listing.html'), href);
+    await c.start();
+    expect(badges().length).toBe(3);
+    expect([...badges()].every((b) => badgeText(b)!.includes('Not Analyzed'))).toBe(true);
+    for (let i = 0; i < 5; i++) await c.scan(); // unchanged DOM → nothing new
+    expect(badges().length).toBe(3);
+    expect(calls.filter((x) => x.kind === 'lookup')).toHaveLength(2); // one for cards, one for the split-view detail
+    c.stop();
+  });
+  it('MutationObserver: dynamically added cards get badges; mutations do not duplicate', async () => {
+    const { c } = setup(fx('linkedin/listing.html'), href);
+    await c.start();
+    const list = document.querySelector('li[data-occludable-job-id]')!.parentElement!;
+    const clone = document.querySelector('li[data-occludable-job-id]')!.cloneNode(true) as HTMLElement;
+    clone.setAttribute('data-occludable-job-id', '999'); clone.querySelectorAll('[data-job-id]').forEach((e) => e.setAttribute('data-job-id', '999'));
+    clone.querySelectorAll('a[href*="/jobs/view/"]').forEach((a) => a.setAttribute('href', '/jobs/view/999/'));
+    clone.querySelectorAll('[data-jm-badge]').forEach((n) => n.remove());
+    list.append(clone);
+    await wait(60);
+    expect(badges().length).toBe(4);
+    document.body.append(document.createElement('div')); await wait(60); // unrelated mutation
+    expect(badges().length).toBe(4);
+    c.stop();
+  });
+  it('pushes update badges; done shows score + label; failed shows state', async () => {
+    const { c } = setup(fx('linkedin/listing.html'), href);
+    await c.start();
+    c.onPush({ kind: 'status', key: 'linkedin:3801234567', status: { state: 'analyzing', stage: 'matching' } });
+    expect(badgeText(badges()[0])).toContain('Matching');
+    c.onPush({ kind: 'status', key: 'linkedin:3809876543', status: { state: 'failed', code: 'TIMEOUT', message: 'x' } });
+    expect(badgeText(badges()[1])).toContain('Analysis Failed');
+    c.stop();
+  });
+  it('SPA navigation clears old components and does not duplicate', async () => {
+    const { c, setUrl } = setup(fx('linkedin/listing.html'), href);
+    await c.start();
+    expect(document.querySelectorAll('[data-jm-panel]').length).toBe(1);
+    setUrl('https://www.linkedin.com/feed/');
+    document.body.innerHTML = '<main><h1>Feed</h1></main>';
+    await c.scan();
+    expect(badges().length).toBe(0);
+    expect(document.querySelectorAll('[data-jm-panel]').length).toBe(0);
+    setUrl(href); document.body.innerHTML = body(fx('linkedin/listing.html'));
+    await c.scan(); await c.scan();
+    expect(badges().length).toBe(3);
+    expect(document.querySelectorAll('[data-jm-panel]').length).toBe(1);
+    c.stop();
+  });
+});
+
+describe('Controller on detail pages', () => {
+  it('creates one panel; analyze click sends request; auto mode analyzes once', async () => {
+    const { c, calls } = setup(fx('greenhouse/detail.html'), 'https://boards.greenhouse.io/hooli/jobs/4001', { autoAnalyze: 'visible' });
+    await c.start(); await c.scan();
+    expect(document.querySelectorAll('[data-jm-panel]').length).toBe(1);
+    expect(calls.filter((x) => x.kind === 'analyze')).toHaveLength(1);
+    c.stop();
+  });
+  it('manual mode does not analyze on its own; panel button does', async () => {
+    const { c, calls } = setup(fx('lever/detail.html'), 'https://jobs.lever.co/initech/0b6a3f0e-1111-4c5d-8e6f-123456789abc');
+    await c.start();
+    expect(calls.some((x) => x.kind === 'analyze')).toBe(false);
+    const panel = document.querySelector('[data-jm-panel]')!;
+    (panel.shadowRoot!.querySelector('.btn.pri') as HTMLButtonElement).click();
+    expect(calls.filter((x) => x.kind === 'analyze')).toHaveLength(1);
+    c.stop();
+  });
+  it('non-job pages inject nothing', async () => {
+    const { c } = setup(fx('generic/not-job.html'), 'https://example.com/blog/post');
+    await c.start();
+    expect(badges().length + document.querySelectorAll('[data-jm-panel]').length).toBe(0);
+    c.stop();
+  });
+  it('hostile description is rendered as text only', async () => {
+    const { c } = setup(fx('generic/hostile.html'), 'https://example.com/careers/hostile');
+    await c.start();
+    c.onPush({ kind: 'status', key: [...document.querySelectorAll('[data-jm-panel]')][0]?.getAttribute('data-jm-panel') ?? 'none', status: { state: 'failed', code: 'INTERNAL', message: '<img src=x onerror=alert(1)>' } });
+    expect(document.querySelector('img')).toBeNull();
+    expect([...document.querySelectorAll('[data-jm-panel]')].every((p) => !p.shadowRoot!.querySelector('img'))).toBe(true);
+    c.stop();
+  });
+});

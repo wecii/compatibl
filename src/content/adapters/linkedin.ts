@@ -1,0 +1,74 @@
+import type { JobCard, DetailJob, SiteAdapter } from './types';
+import { abs, emptyInput, first, htmlToText, inferWorkModel, stableKey, text } from './util';
+
+const ID_RE = /\/jobs\/view\/(?:[^/?#]*-)?(\d{5,})/;
+const idFromHref = (h: string | null | undefined) => (h ? ID_RE.exec(h)?.[1] ?? null : null);
+
+function cardId(el: HTMLElement): string | null {
+  const d = el.getAttribute('data-occludable-job-id') ?? el.getAttribute('data-job-id') ?? el.querySelector('[data-job-id]')?.getAttribute('data-job-id');
+  if (d && /^\d+$/.test(d)) return d;
+  const urn = el.getAttribute('data-entity-urn')?.match(/(\d{5,})$/);
+  if (urn) return urn[1];
+  return idFromHref(el.querySelector<HTMLAnchorElement>('a[href*="/jobs/view/"]')?.getAttribute('href'));
+}
+
+const CARD_SELS = ['li[data-occludable-job-id]', 'div[data-job-id]', 'li.jobs-search-results__list-item', 'div.job-card-container', 'div.base-card.job-search-card', 'li.scaffold-layout__list-item'];
+
+export const linkedin: SiteAdapter = {
+  id: 'linkedin',
+  matches: (u) => /(^|\.)linkedin\.com$/.test(u.hostname) && u.pathname.startsWith('/jobs'),
+  extractCards(doc, url) {
+    const seen = new Map<string, JobCard>();
+    const add = (el: HTMLElement) => {
+      const id = cardId(el);
+      if (!id || seen.has(id)) return;
+      const link = el.querySelector<HTMLAnchorElement>('a[href*="/jobs/view/"]');
+      const titleEl = first(el, ['a.job-card-list__title', 'a.job-card-container__link', '.base-search-card__title', 'a[href*="/jobs/view/"] strong', 'a[href*="/jobs/view/"]']);
+      const title = (titleEl?.getAttribute('aria-label') ?? text(titleEl))?.replace(/\s+with verification$/i, '').trim() || null;
+      if (!title) return;
+      const input = emptyInput('linkedin', `https://www.linkedin.com/jobs/view/${id}/`);
+      input.jobKey = id;
+      input.title = title;
+      input.company = text(first(el, ['.artdeco-entity-lockup__subtitle', '.job-card-container__primary-description', '.base-search-card__subtitle', 'h4']));
+      input.location = text(first(el, ['.job-card-container__metadata-wrapper li', '.artdeco-entity-lockup__caption', '.job-search-card__location', '.job-card-container__metadata-item']));
+      input.workModel = inferWorkModel(input.location);
+      input.salaryText = text(first(el, ['.job-card-container__salary-info', '.job-search-card__salary-info']));
+      void link; void url;
+      seen.set(id, { key: stableKey('linkedin', id, input.url), element: el, anchor: titleEl?.closest<HTMLElement>('div,li') ?? el, input });
+    };
+    try {
+      for (const s of CARD_SELS) doc.querySelectorAll<HTMLElement>(s).forEach(add);
+      if (!seen.size) // fallback: bare anchors
+        doc.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]').forEach((a) => {
+          const el = a.closest<HTMLElement>('li,article,div.base-card') ;
+          if (el) add(el);
+        });
+    } catch { /* fail gracefully */ }
+    return [...seen.values()];
+  },
+  extractDetail(doc, url) {
+    try {
+      const pane = first(doc, ['.jobs-search__job-details--container', '.jobs-search__job-details', '.jobs-details', '.job-view-layout', '.details-pane__content', 'main']) ?? doc.body;
+      const descEl = first(pane, ['.jobs-description__content', '.jobs-box__html-content', '#job-details', '.show-more-less-html__markup', '.description__text']);
+      const description = htmlToText(descEl);
+      if (description.length < 50) return null;
+      const id = url.searchParams.get('currentJobId') ?? idFromHref(url.pathname) ?? pane.querySelector('[data-job-id]')?.getAttribute('data-job-id') ?? idFromHref(first(pane, ['a[href*="/jobs/view/"]'])?.getAttribute('href'));
+      const titleEl = first(pane, ['.job-details-jobs-unified-top-card__job-title', '.jobs-unified-top-card__job-title', '.top-card-layout__title', 'h1', 'h2']);
+      const input = emptyInput('linkedin', id ? `https://www.linkedin.com/jobs/view/${id}/` : url.toString());
+      input.jobKey = id;
+      input.title = text(titleEl);
+      if (!input.title) return null;
+      input.company = text(first(pane, ['.job-details-jobs-unified-top-card__company-name', '.jobs-unified-top-card__company-name', '.topcard__org-name-link', '.top-card-layout__card a[href*="/company/"]']));
+      const meta = text(first(pane, ['.job-details-jobs-unified-top-card__primary-description-container', '.jobs-unified-top-card__primary-description', '.topcard__flavor--bullet']));
+      input.location = meta?.split('·')[0]?.trim() || null;
+      const prefs = [...pane.querySelectorAll('.job-details-fit-level-preferences button, .job-details-preferences-and-skills__pill, .job-criteria__text')].map((e) => text(e) ?? '').join(' | ');
+      input.workModel = inferWorkModel(prefs) ?? inferWorkModel(input.location);
+      input.employmentType = /\b(full[- ]time|part[- ]time|contract|internship|temporary)\b/i.exec(prefs)?.[1] ?? null;
+      input.seniority = /\b(internship|entry level|associate|mid-senior level|director|executive)\b/i.exec(prefs)?.[1] ?? null;
+      input.salaryText = /[$€£]\s?\d[\d,.]*[kK]?(\s?[-–/]\s?[$€£]?\s?\d[\d,.]*[kK]?)?/.exec(prefs)?.[0] ?? null;
+      input.applyUrl = abs(first<HTMLAnchorElement>(pane, ['a.jobs-apply-button[href]', 'a[href*="/jobs/view/"][href*="apply"]'])?.getAttribute('href'), url);
+      input.description = description;
+      return { key: stableKey('linkedin', id, input.url), input, anchor: titleEl?.parentElement ?? null };
+    } catch { return null; }
+  },
+};
