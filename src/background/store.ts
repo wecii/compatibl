@@ -125,33 +125,42 @@ export async function saveProfile(raw: unknown): Promise<{ profile: UserProfile;
   return { profile, version };
 }
 
-/**
- * All analyzed jobs for the CURRENT profile, newest analysis first. Scores are recomputed deterministically from the stored
- * AI analysis when the weights changed since the result was saved, so this page always agrees with the badges.
- */
+/** Resolve a stored match record to {job, result}, recomputing the (deterministic) score if weights/config changed since it was saved. */
+async function resolveRec(r: MatchRec, settings: Settings, prof: { profile: UserProfile; version: string }, wh: string): Promise<{ job: NormalizedJob; result: JobMatchResult } | null> {
+  const aKey = r.key.split(`|c${MATCH_CONFIG_VERSION}|`)[0]; // `${jobKey}|p…|a…`
+  const jobRec = (await tx('jobs', 'readonly', (s) => s.get(aKey.split('|p')[0]))) as JobRec | undefined;
+  const job = jobRec && NormalizedJobSchema.safeParse(jobRec.job);
+  if (!job?.success) return null;
+  let result = r.result;
+  if (r.weightsHash !== wh || r.result.configVersion !== MATCH_CONFIG_VERSION) {
+    const an = await getAnalysis(aKey);
+    if (an) result = computeMatch(job.data, prof.profile, an, { weights: settings.weights, profileVersion: prof.version, now: new Date(r.result.analyzedAt) });
+  }
+  return { job: job.data, result };
+}
+const currentRecs = (recs: MatchRec[], version: string) => recs.filter((r) => r.profileVersion === version && r.key.includes(`|a${MATCH_SCHEMA_VERSION}|`));
+
+/** Latest analysis of a job for the current profile (any weights → recomputed). Used for listing cards, which have no content hash. */
+export async function getLatestResolved(jobId: string, settings: Settings, prof: { profile: UserProfile; version: string }): Promise<{ job: NormalizedJob; result: JobMatchResult } | null> {
+  const recs = currentRecs((await tx('matches', 'readonly', (s) => s.index('jobId').getAll(jobId))) as MatchRec[], prof.version).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  const wh = await weightsHash(settings.weights);
+  for (const r of recs) { const x = await resolveRec(r, settings, prof, wh); if (x) return x; }
+  return null;
+}
+
+/** All analyzed jobs for the CURRENT profile, newest analysis first (scores always reflect the current weights). */
 export async function listAnalyzed(settings: Settings, prof: { profile: UserProfile; version: string }): Promise<AnalyzedRow[]> {
   const wh = await weightsHash(settings.weights);
-  const recs = (await tx('matches', 'readonly', (s) => s.getAll())) as MatchRec[];
   const latest = new Map<string, MatchRec>();
-  for (const r of recs) {
-    if (r.profileVersion !== prof.version || !r.key.includes(`|a${MATCH_SCHEMA_VERSION}|`)) continue;
-    const cur = latest.get(r.jobId);
-    if (!cur || r.savedAt > cur.savedAt) latest.set(r.jobId, r);
+  for (const r of currentRecs((await tx('matches', 'readonly', (s) => s.getAll())) as MatchRec[], prof.version)) {
+    const cur = latest.get(r.jobId); if (!cur || r.savedAt > cur.savedAt) latest.set(r.jobId, r);
   }
   const apps = await getApplications();
   const rows: AnalyzedRow[] = [];
   for (const r of latest.values()) {
-    const aKey = r.key.split(`|c${MATCH_CONFIG_VERSION}|`)[0]; // `${jobKey}|p…|a…`
-    const jobRec = (await tx('jobs', 'readonly', (s) => s.get(aKey.split('|p')[0]))) as JobRec | undefined;
-    const job = jobRec && NormalizedJobSchema.safeParse(jobRec.job);
-    if (!job?.success) continue;
-    let result = r.result;
-    if (r.weightsHash !== wh || r.result.configVersion !== MATCH_CONFIG_VERSION) {
-      const an = await getAnalysis(aKey);
-      if (an) result = computeMatch(job.data, prof.profile, an, { weights: settings.weights, profileVersion: prof.version, now: new Date(r.result.analyzedAt) });
-    }
+    const x = await resolveRec(r, settings, prof, wh); if (!x) continue;
     const app = apps[r.jobId];
-    rows.push({ jobId: r.jobId, job: job.data, result, analyzedAt: r.savedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null });
+    rows.push({ jobId: r.jobId, job: x.job, result: x.result, analyzedAt: r.savedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null });
   }
   return rows.sort((a, b) => b.analyzedAt.localeCompare(a.analyzedAt));
 }

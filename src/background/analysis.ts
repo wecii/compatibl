@@ -70,9 +70,9 @@ export class AnalysisManager {
         const an = job && (await store.getAnalysis(aKey));
         if (job && an) return this.finish(job, profile, an, settings, aKey, wh, true);
       } else {
-        const m = await store.getLatestMatch(key, profile.version, wh);
-        const job = m && (await store.getLatestJob(key));
-        if (m && job && sameTitle(job.metadata.title, input.title)) return { state: 'done', result: m, job, cached: true, applied: await isApplied(key) };
+        // Job ids are unique per platform, so no title comparison (card and detail titles differ in whitespace/suffixes).
+        const x = await store.getLatestResolved(key, settings, profile);
+        if (x) return { state: 'done', result: x.result, job: x.job, cached: true, applied: await isApplied(key) };
         return { state: 'preliminary', reason: 'Only listing metadata is available. Open the job to analyze it.' };
       }
     } catch (e) { return { state: 'failed', code: 'INTERNAL', message: `Cache error: ${(e as Error).message}` }; }
@@ -157,4 +157,3 @@ export class AnalysisManager {
     return { state: 'done', result, job, cached, applied: await isApplied(job.id) };
   }
 }
-const sameTitle = (a: string, b: string | null) => !b || a.trim().toLowerCase() === b.trim().toLowerCase();

@@ -122,3 +122,16 @@ describe('analyzed jobs list + application status', () => {
     expect(await list()).toEqual([]); // results of the old profile are gone
   });
 });
+
+describe('listing-card lookup of previously analyzed jobs', () => {
+  it('matches by job id even if the card title differs from the detail title, and after a weights change', async () => {
+    const h = await harness();
+    h.m.enqueue('x:1', input, 5, false, 'r1'); await h.done();
+    const card = { ...input, description: '', title: 'Backend Engineer Backend Engineer (with verification)' };
+    expect(await h.m.lookup('x:1', card)).toMatchObject({ state: 'done', cached: true });
+    await store.saveSettings({ weights: { technical: 0.5, experience: 0.1, responsibilities: 0.1, location: 0.2, language: 0.1 } });
+    expect(await h.m.lookup('x:1', card)).toMatchObject({ state: 'done', cached: true });
+    expect(h.calls).toHaveLength(2); // no extra AI calls
+    expect((await h.m.lookup('x:other', card)).state).toBe('preliminary');
+  });
+});
