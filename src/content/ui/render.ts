@@ -23,7 +23,7 @@ export function badgeInfo(s: JobStatus): { cls: string; text: string; title: str
 const list = (items: string[], empty = 'None') => items.length ? h('ul', {}, items.map((i) => h('li', {}, i))) : h('div', { class: 'mut' }, empty);
 const chips = (items: string[], cls: string) => h('div', {}, items.map((i) => h('span', { class: `chip ${cls}` }, i)));
 
-export interface Actions { analyze(force: boolean): void; openSettings(): void; cancel(): void }
+export interface Actions { analyze(force: boolean): void; openSettings(): void; cancel(): void; setApplied(applied: boolean): void; openJobs(): void }
 
 /** Result body used by both the badge popover (compact) and the side panel (full). */
 export function statusBody(s: JobStatus, a: Actions, full: boolean): HTMLElement {
@@ -65,7 +65,9 @@ export function statusBody(s: JobStatus, a: Actions, full: boolean): HTMLElement
   }
   root.append(h('h4', {}, 'Summary'), h('div', {}, r.explanation));
   if (full) root.append(jobInfo(s.job), h('div', { class: 'mut', style: 'margin-top:8px' }, `Analyzed ${new Date(r.analyzedAt).toLocaleString()}${s.cached ? ' (cached)' : ''}`),
-    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => a.analyze(true) }, 'Reanalyze')));
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => a.analyze(true) }, 'Reanalyze'),
+      h('button', { class: `btn ${s.applied ? 'pri' : ''}`, 'aria-pressed': String(s.applied), onclick: () => a.setApplied(!s.applied) }, s.applied ? 'Applied ✓ (undo)' : 'Mark as applied'),
+      h('button', { class: 'btn', onclick: a.openJobs }, 'All analyzed jobs')));
   return root;
 }
 

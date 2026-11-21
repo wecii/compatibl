@@ -3,6 +3,9 @@ import { sha256Hex, stableStringify } from '../shared/hash';
 import type { JobMatchResult, MatchAnalysis, NormalizedJob, UserProfile, Weights } from '../shared/schemas';
 import { JobMatchResultSchema, NormalizedJobSchema, UserProfileSchema } from '../shared/schemas';
 import { DEFAULT_SETTINGS, type Settings } from '../shared/settings';
+import { computeMatch } from '../shared/matching';
+import type { AnalyzedRow } from '../shared/messages';
+import { getApplications } from './applications';
 import { profileVersionOf } from '../shared/hash';
 
 const DB_NAME = 'jobmatch';
@@ -120,4 +123,35 @@ export async function saveProfile(raw: unknown): Promise<{ profile: UserProfile;
   const version = await profileVersionOf(profile);
   await pruneOtherProfiles(version);
   return { profile, version };
+}
+
+/**
+ * All analyzed jobs for the CURRENT profile, newest analysis first. Scores are recomputed deterministically from the stored
+ * AI analysis when the weights changed since the result was saved, so this page always agrees with the badges.
+ */
+export async function listAnalyzed(settings: Settings, prof: { profile: UserProfile; version: string }): Promise<AnalyzedRow[]> {
+  const wh = await weightsHash(settings.weights);
+  const recs = (await tx('matches', 'readonly', (s) => s.getAll())) as MatchRec[];
+  const latest = new Map<string, MatchRec>();
+  for (const r of recs) {
+    if (r.profileVersion !== prof.version || !r.key.includes(`|a${MATCH_SCHEMA_VERSION}|`)) continue;
+    const cur = latest.get(r.jobId);
+    if (!cur || r.savedAt > cur.savedAt) latest.set(r.jobId, r);
+  }
+  const apps = await getApplications();
+  const rows: AnalyzedRow[] = [];
+  for (const r of latest.values()) {
+    const aKey = r.key.split(`|c${MATCH_CONFIG_VERSION}|`)[0]; // `${jobKey}|p…|a…`
+    const jobRec = (await tx('jobs', 'readonly', (s) => s.get(aKey.split('|p')[0]))) as JobRec | undefined;
+    const job = jobRec && NormalizedJobSchema.safeParse(jobRec.job);
+    if (!job?.success) continue;
+    let result = r.result;
+    if (r.weightsHash !== wh || r.result.configVersion !== MATCH_CONFIG_VERSION) {
+      const an = await getAnalysis(aKey);
+      if (an) result = computeMatch(job.data, prof.profile, an, { weights: settings.weights, profileVersion: prof.version, now: new Date(r.result.analyzedAt) });
+    }
+    const app = apps[r.jobId];
+    rows.push({ jobId: r.jobId, job: job.data, result, analyzedAt: r.savedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null });
+  }
+  return rows.sort((a, b) => b.analyzedAt.localeCompare(a.analyzedAt));
 }

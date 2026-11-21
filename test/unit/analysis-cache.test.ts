@@ -96,3 +96,29 @@ describe('analysis pipeline + cache', () => {
     expect(order).toEqual(['C', 'A', 'B']); // highest priority first, FIFO among equals
   });
 });
+
+describe('analyzed jobs list + application status', () => {
+  it('lists analyzed jobs newest first with applied flags; recomputes when weights change; pruned on profile change', async () => {
+    const { setApplied } = await import('../../src/background/applications');
+    const h = await harness();
+    h.m.enqueue('x:1', input, 5, false, 'r1'); await h.done();
+    h.events.length = 0; h.m.enqueue('x:2', { ...input, title: 'Other Role' }, 5, false, 'r2'); await h.done();
+    const list = async () => store.listAnalyzed(await store.getSettings(), (await store.getProfile())!);
+    let rows = await list();
+    expect(rows.map((r) => r.jobId)).toEqual(['x:2', 'x:1']);
+    expect(rows.every((r) => !r.applied)).toBe(true);
+    await setApplied('x:1', true);
+    rows = await list();
+    expect(rows.find((r) => r.jobId === 'x:1')).toMatchObject({ applied: true });
+    expect(rows.find((r) => r.jobId === 'x:1')!.appliedAt).toBeTruthy();
+    expect((await h.m.lookup('x:1', input)) as any).toMatchObject({ state: 'done', applied: true });
+    const before = rows[0].result.overallScore;
+    await store.saveSettings({ weights: { technical: 0, experience: 1, responsibilities: 0, location: 0, language: 0 } });
+    expect(await list()).toHaveLength(2); // still listed after a weights change (recomputed locally, no AI call)
+    expect(h.calls).toHaveLength(4); void before;
+    await setApplied('x:1', false);
+    expect((await list()).find((r) => r.jobId === 'x:1')).toMatchObject({ applied: false, appliedAt: null });
+    await store.saveProfile({ ...profile, skills: ['Go'] });
+    expect(await list()).toEqual([]); // results of the old profile are gone
+  });
+});

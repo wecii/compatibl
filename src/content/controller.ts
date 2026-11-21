@@ -55,6 +55,7 @@ export class Controller {
   onPush(p: BgPush) {
     if (p.kind === 'status') this.setStatus(p.key, p.status);
     else if (p.kind === 'convo') { if (p.key === this.detailKey) this.panel?.setConvo(p.steps); }
+    else if (p.kind === 'applied') { const s = this.statuses.get(p.key); if (s?.state === 'done') this.setStatus(p.key, { ...s, applied: p.applied }); }
     else {
       if (this.state) this.state = { ...this.state, settings: p.settings, profileVersion: p.profileVersion };
       this.applyFilter();
@@ -174,7 +175,7 @@ export class Controller {
       const s = this.statuses.get(key);
       if (s?.state !== 'done') continue;
       const info = badgeInfo(s);
-      entries.push({ key, title: s.job.metadata.title, company: s.job.metadata.company, score: s.result.overallScore, cls: `s-${s.result.label === 'insufficient' ? 'weak' : s.result.label}`, label: info.text.replace(/^\d+% — /, ''), rendered: this.cards.has(key) });
+      entries.push({ key, title: s.job.metadata.title, company: s.job.metadata.company, score: s.result.overallScore, cls: `s-${s.result.label === 'insufficient' ? 'weak' : s.result.label}`, label: `${info.text.replace(/^\d+% — /, '')}${s.applied ? ' · Applied ✓' : ''}`, rendered: this.cards.has(key) });
     }
     entries.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
     this.list.set(entries, this.pageKeys.size);
@@ -193,6 +194,8 @@ export class Controller {
       analyze: (force: boolean) => this.analyze(key, 10, force),
       cancel: () => void this.env.send({ kind: 'cancel', key }),
       openSettings: () => this.env.openSettings(),
+      setApplied: (applied: boolean) => void this.env.send({ kind: 'setApplied', key, applied }),
+      openJobs: () => void this.env.send({ kind: 'openJobs' }),
     };
   }
   private analyze(key: string, priority: number, force = false) {

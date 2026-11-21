@@ -28,7 +28,7 @@ export class Badge {
     const btn = h('button', {
       class: `badge ${i.cls}`, title: this.status.state === 'done' ? `${i.text} · ${i.title}` : i.title, 'aria-haspopup': 'dialog', 'aria-expanded': String(!!this.pop),
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); this.pop ? this.close() : this.open(); },
-    }, h('span', { class: 'dot' }), this.opts.compact && this.status.state === 'done' && this.status.result.overallScore != null ? `${this.status.result.overallScore}%` : i.text);
+    }, h('span', { class: 'dot' }), this.opts.compact && this.status.state === 'done' && this.status.result.overallScore != null ? `${this.status.result.overallScore}%${this.status.applied ? ' ✓' : ''}` : i.text + (this.status.state === 'done' && this.status.applied ? ' ✓ Applied' : ''));
     wrap.append(btn);
     if (this.pop) { this.pop = this.buildPop(); wrap.append(this.pop); }
     this.root.replaceChildren(wrap);

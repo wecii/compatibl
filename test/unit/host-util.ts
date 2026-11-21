@@ -43,7 +43,7 @@ export const jobInput = (description = 'Requirements:\n- 5 years TypeScript\n- K
 });
 
 export const normalizedJob = () => ({
-  schemaVersion: 1 as const, id: 'j1', source: { platform: 'test', url: 'https://example.com/j/1', extractedAt: new Date().toISOString(), contentHash: 'h' },
+  schemaVersion: 1 as const, id: 'j1', source: { platform: 'test', url: 'https://example.com/j/1', extractedAt: new Date().toISOString(), contentHash: 'h', applyUrl: null },
   metadata: { title: 'Engineer', company: 'Acme', descriptionLanguage: 'en', seniority: null, employmentType: null },
   location: { country: null, city: 'Berlin', workModel: 'remote' as const, remoteRestrictions: [] },
   requirements: {

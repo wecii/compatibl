@@ -83,6 +83,8 @@ export const NormalizedJobSchema = JobNormalizationAISchema.extend({
     url: z.string(),
     extractedAt: z.string(),
     contentHash: z.string(),
+    /** Application URL when the page exposes one; otherwise the job page URL is used. */
+    applyUrl: z.string().nullable().default(null),
   }),
   /** Which fields came from deterministic structured data (JSON-LD/DOM) vs. AI. */
   fieldOrigin: z.record(z.string(), z.enum(['structured', 'ai'])),

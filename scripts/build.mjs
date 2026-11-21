@@ -15,11 +15,13 @@ if (only !== 'host') {
   mkdirSync(EXT, { recursive: true });
   copyFileSync(path.join(ROOT, 'extension/manifest.json'), path.join(EXT, 'manifest.json'));
   copyFileSync(path.join(ROOT, 'src/options/options.html'), path.join(EXT, 'options.html'));
+  copyFileSync(path.join(ROOT, 'src/jobs/jobs.html'), path.join(EXT, 'jobs.html'));
   copyFileSync(path.join(ROOT, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'), path.join(EXT, 'pdf.worker.mjs'));
   jobs.push(
     { ...common, entryPoints: [path.join(ROOT, 'src/background/index.ts')], outfile: path.join(EXT, 'background.js'), format: 'esm' },
     { ...common, entryPoints: [path.join(ROOT, 'src/content/index.ts')], outfile: path.join(EXT, 'content.js'), format: 'iife' },
     { ...common, entryPoints: [path.join(ROOT, 'src/options/index.tsx')], outfile: path.join(EXT, 'options.js'), format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } },
+    { ...common, entryPoints: [path.join(ROOT, 'src/jobs/index.tsx')], outfile: path.join(EXT, 'jobs.js'), format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } },
   );
 }
 if (only !== 'ext') {

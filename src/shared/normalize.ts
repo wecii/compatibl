@@ -47,6 +47,7 @@ export async function buildNormalizedJob(
       url: input.url,
       extractedAt: now.toISOString(),
       contentHash: await contentHashOf({ title: input.title, company: input.company, description: input.description }),
+      applyUrl: input.applyUrl,
     },
     metadata,
     location,

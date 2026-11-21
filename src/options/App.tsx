@@ -83,7 +83,7 @@ export function App() {
   return (
     <main>
       <h1>JobMatch Local</h1>
-      <p className="mut">Everything is stored locally in this browser. No telemetry, no accounts.</p>
+      <p className="mut">Everything is stored locally in this browser. No telemetry, no accounts. · <a href="jobs.html" target="_blank" rel="noopener noreferrer">Open analyzed jobs →</a></p>
       <Msg m={general.msg} />
 
       <section aria-labelledby="h-priv">

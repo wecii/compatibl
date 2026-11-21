@@ -6,7 +6,7 @@ export type JobStatus =
   | { state: 'not-analyzed' }
   | { state: 'queued' }
   | { state: 'analyzing'; stage: 'normalizing' | 'matching' }
-  | { state: 'done'; result: JobMatchResult; job: NormalizedJob; cached: boolean }
+  | { state: 'done'; result: JobMatchResult; job: NormalizedJob; cached: boolean; applied: boolean }
   | { state: 'preliminary'; reason: string } // only listing metadata is available
   | { state: 'failed'; code: ErrorCode | 'NO_PROFILE' | 'PRIVACY_NOT_ACKNOWLEDGED'; message: string }
   | { state: 'no-profile' };
@@ -24,6 +24,9 @@ export interface ConvoStep {
   error: string | null;
 }
 
+/** One row of the "Analyzed jobs" page. */
+export interface AnalyzedRow { jobId: string; job: NormalizedJob; result: JobMatchResult; analyzedAt: string; applied: boolean; appliedAt: string | null }
+
 /** Messages sent to the background service worker (content scripts + options page). */
 export type BgRequest =
   | { kind: 'getState' }
@@ -40,7 +43,11 @@ export type BgRequest =
   /** Enqueue analysis. Higher priority first. force = reanalyze (bypass cache). */
   | { kind: 'analyze'; key: string; input: JobExtractionInput; priority: number; force?: boolean }
   | { kind: 'cancel'; key: string }
-  | { kind: 'getConvo'; key: string };
+  | { kind: 'getConvo'; key: string }
+  /** Analyzed jobs (current profile), newest analysis first. Extension pages only. */
+  | { kind: 'listJobs' }
+  | { kind: 'setApplied'; key: string; applied: boolean }
+  | { kind: 'openJobs' };
 
 export interface StateInfo {
   settings: Settings;
@@ -54,6 +61,7 @@ export type BgResponse<T = unknown> = { ok: true; data: T } | { ok: false; error
 export interface StatusPush { kind: 'status'; key: string; status: JobStatus }
 export interface SettingsPush { kind: 'settings'; settings: Settings; profileVersion: string | null }
 export interface ConvoPush { kind: 'convo'; key: string; steps: ConvoStep[] }
-export type BgPush = StatusPush | SettingsPush | ConvoPush;
+export interface AppliedPush { kind: 'applied'; key: string; applied: boolean }
+export type BgPush = StatusPush | SettingsPush | ConvoPush | AppliedPush;
 
 export type { ProviderInfo };

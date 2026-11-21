@@ -43,6 +43,13 @@ npm run build
 * Detail panel: **Analyze / Reanalyze**, category breakdown, matched / partial / missing / insufficient requirements, hard constraints, explanation, structured job data.
 * Settings: auto-analyze (`off` | `visible` detail), concurrency (1–4), min-score dimming (never hides/reorders), category weights (defaults 35/20/20/15/10).
 
+## Analyzed jobs page & application status
+`chrome-extension://<id>/jobs.html` (link in Options and in the job panel: **All analyzed jobs**; clicking the toolbar icon on a non-web page also opens it).
+Lists every analyzed job (current profile), most recently analyzed first (sortable by score/title/company), with all extracted and scored properties
+(expand **Details**), filters (search, applied / not applied, min score, match label, work model, source, company, country, city, seniority,
+employment type, hard-constraint violations, analyzed within), and an **Applied** checkbox. Clicking a title opens the application page
+(or the job page). Application status is stored locally and also available in the panel (**Mark as applied**) and as ✓ on badges.
+
 ## Scripts
 | | |
 |---|---|

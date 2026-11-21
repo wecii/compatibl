@@ -3,6 +3,7 @@ import type { ResumeParseAI } from '../shared/schemas';
 import { AnalysisManager } from './analysis';
 import { HostError, NativeClient } from './native';
 import * as store from './store';
+import { setApplied } from './applications';
 import { activeModel } from '../shared/settings';
 
 const native = new NativeClient();
@@ -54,6 +55,16 @@ async function handle(req: BgRequest, tabId: number | undefined): Promise<BgResp
       return ok(out);
     }
     case 'analyze': sub(req.key, tabId); manager.enqueue(req.key, req.input, req.priority, !!req.force, `${tabId ?? 0}:${req.key}:${Date.now()}`); return ok(true);
+    case 'listJobs': {
+      const [settings, prof] = await Promise.all([store.getSettings(), store.getProfile()]);
+      return ok(prof ? await store.listAnalyzed(settings, prof) : []);
+    }
+    case 'setApplied': {
+      const rec = await setApplied(req.key, req.applied);
+      chrome.tabs.query({}, (tabs) => { for (const t of tabs) if (t.id != null) void push(t.id, { kind: 'applied', key: req.key, applied: req.applied }); });
+      return ok(rec);
+    }
+    case 'openJobs': await chrome.tabs.create({ url: chrome.runtime.getURL('jobs.html') }); return ok(true);
     case 'getConvo': return ok(await manager.getConvo(req.key));
     case 'cancel': manager.cancel(req.key); return ok(true);
   }
@@ -64,7 +75,7 @@ function broadcastSettings(settings: Awaited<ReturnType<typeof store.getSettings
 }
 
 /** Content scripts (sender.url is the web page) may only use page-facing requests; profile/settings/resume/cache stay extension-page only. */
-const CONTENT_ALLOWED = new Set<BgRequest['kind']>(['getState', 'lookup', 'analyze', 'cancel', 'openOptions', 'getConvo']);
+const CONTENT_ALLOWED = new Set<BgRequest['kind']>(['getState', 'lookup', 'analyze', 'cancel', 'openOptions', 'getConvo', 'setApplied', 'openJobs']);
 chrome.runtime.onMessage.addListener((msg: BgRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || (!sender.url?.startsWith(chrome.runtime.getURL('')) && !CONTENT_ALLOWED.has(msg?.kind))) { sendResponse({ ok: false, error: { code: 'BAD_REQUEST', message: 'not permitted' } }); return false; }
   handle(msg, sender.tab?.id).then(sendResponse, (e) => sendResponse(fail(e)));
@@ -73,6 +84,6 @@ chrome.runtime.onMessage.addListener((msg: BgRequest, sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener((d) => { if (d.reason === 'install') void chrome.runtime.openOptionsPage(); });
 // Toolbar click: run the (generic-capable) content script on the current page via activeTab — no broad host permissions needed.
 chrome.action.onClicked.addListener((tab) => {
-  if (tab.id == null || !/^https?:/.test(tab.url ?? '')) return void chrome.runtime.openOptionsPage();
+  if (tab.id == null || !/^https?:/.test(tab.url ?? '')) return void chrome.tabs.create({ url: chrome.runtime.getURL('jobs.html') });
   chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).catch(() => chrome.runtime.openOptionsPage());
 });

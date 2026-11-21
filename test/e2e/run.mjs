@@ -119,6 +119,37 @@ try {
     assert.equal(await page.locator('[data-jm-badge]').count(), 3);
     assert.equal(await page.locator('[data-jm-panel]').count(), 1);
   });
+  await step('panel: "Mark as applied" persists; badge shows ✓', async () => {
+    await page.locator('[data-jm-panel] button:has-text("Mark as applied")').click();
+    await page.locator('[data-jm-panel] button:has-text("Applied ✓ (undo)")').waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => /✓/.test(document.querySelector('[data-jm-badge="linkedin:3801234567"]')?.shadowRoot?.textContent ?? ''), null, { timeout: 5000 });
+  });
+  await step('"Analyzed jobs" page: lists job with all details, applied status, filters, apply link', async () => {
+    const jp = await ctx.newPage();
+    await jp.goto(`chrome-extension://${id}/jobs.html`);
+    await jp.locator('tr.row').first().waitFor({ timeout: 10000 });
+    assert.equal(await jp.locator('tr.row').count(), 1);
+    const row = await jp.locator('tr.row').first().innerText();
+    assert.match(row, /\d+%/); assert.match(row, /Applied/);
+    assert.match(await jp.locator('tr.row a.title').first().getAttribute('href'), /linkedin\.com\/jobs\/view\/3801234567/);
+    await jp.locator('tr.row button:has-text("Details")').click();
+    assert.match(await jp.locator('tr.detail').innerText(), /breakdown[\s\S]*must have/i);
+    // filters
+    await jp.selectOption('label:has-text("Application") select', 'not-applied');
+    assert.equal(await jp.locator('tr.row').count(), 0);
+    await jp.selectOption('label:has-text("Application") select', 'applied');
+    assert.equal(await jp.locator('tr.row').count(), 1);
+    await jp.fill('input[type=search]', 'zzz-nothing');
+    assert.equal(await jp.locator('tr.row').count(), 0);
+    await jp.fill('input[type=search]', '');
+    // toggle back from the page, then verify the content script panel sees it after reload
+    await jp.selectOption('label:has-text("Application") select', 'all');
+    await jp.locator('tr.row input[type=checkbox]').uncheck();
+    await jp.waitForTimeout(300);
+    await jp.reload(); await jp.locator('tr.row').first().waitFor();
+    assert.match(await jp.locator('tr.row').first().innerText(), /Not applied/);
+    await jp.close();
+  });
   await step('SPA navigation (pushState) away and back leaves no duplicates', async () => {
     await page.evaluate(() => { history.pushState({}, '', '/jobs/search/?currentJobId=3809876543'); });
     await page.waitForTimeout(800);

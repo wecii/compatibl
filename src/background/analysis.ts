@@ -6,6 +6,7 @@ import type { JobExtractionInput, JobMatchResult, NormalizedJob, UserProfile } f
 import { activeModel, type Settings } from '../shared/settings';
 import { HostError, type NativeClient } from './native';
 import * as store from './store';
+import { isApplied } from './applications';
 
 interface Task {
   key: string; input: JobExtractionInput; priority: number; force: boolean;
@@ -64,14 +65,14 @@ export class AnalysisManager {
         const aKey = store.analysisKey(key, hash, profile.version);
         const m = await store.getMatch(store.matchKey(aKey, wh));
         const job = await store.getJob(key, hash);
-        if (m && job) return { state: 'done', result: m, job, cached: true };
+        if (m && job) return { state: 'done', result: m, job, cached: true, applied: await isApplied(key) };
         // weights changed only → recompute deterministically from stored AI analysis
         const an = job && (await store.getAnalysis(aKey));
         if (job && an) return this.finish(job, profile, an, settings, aKey, wh, true);
       } else {
         const m = await store.getLatestMatch(key, profile.version, wh);
         const job = m && (await store.getLatestJob(key));
-        if (m && job && sameTitle(job.metadata.title, input.title)) return { state: 'done', result: m, job, cached: true };
+        if (m && job && sameTitle(job.metadata.title, input.title)) return { state: 'done', result: m, job, cached: true, applied: await isApplied(key) };
         return { state: 'preliminary', reason: 'Only listing metadata is available. Open the job to analyze it.' };
       }
     } catch (e) { return { state: 'failed', code: 'INTERNAL', message: `Cache error: ${(e as Error).message}` }; }
@@ -124,7 +125,7 @@ export class AnalysisManager {
     const mKey = store.matchKey(aKey, wh);
     if (!t.force) {
       const m = await store.getMatch(mKey); const j = m && (await store.getJob(t.key, hash));
-      if (m && j) return { state: 'done', result: m, job: j, cached: true };
+      if (m && j) return { state: 'done', result: m, job: j, cached: true, applied: await isApplied(t.key) };
     }
     this.convos.delete(t.key); // a new run starts a fresh conversation view
     // 1. normalise (only when content changed / forced)
@@ -153,7 +154,7 @@ export class AnalysisManager {
   private async finish(job: NormalizedJob, profile: { profile: UserProfile; version: string }, analysis: Parameters<typeof computeMatch>[2], settings: Settings, aKey: string, wh: string, cached: boolean): Promise<JobStatus> {
     const result: JobMatchResult = computeMatch(job, profile.profile, analysis, { weights: settings.weights, profileVersion: profile.version });
     await store.putMatch(store.matchKey(aKey, wh), wh, result);
-    return { state: 'done', result, job, cached };
+    return { state: 'done', result, job, cached, applied: await isApplied(job.id) };
   }
 }
 const sameTitle = (a: string, b: string | null) => !b || a.trim().toLowerCase() === b.trim().toLowerCase();
