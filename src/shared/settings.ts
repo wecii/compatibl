@@ -5,7 +5,10 @@ export const DEFAULT_WEIGHTS: Weights = { technical: 0.35, experience: 0.2, resp
 
 export interface Settings {
   provider: ProviderId;
+  /** Claude model alias/ID (null = CLI default). */
   model: string | null;
+  /** Codex model (null = Codex CLI default). Models are provider-specific, so they are stored separately. */
+  codexModel: string | null;
   /** off: manual only. visible: auto-analyze visible jobs that have enough content. */
   autoAnalyze: 'off' | 'visible';
   concurrency: number; // 1..4 (also bounded in host)
@@ -16,6 +19,9 @@ export interface Settings {
   enabled: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
-  provider: 'claude', model: 'haiku', autoAnalyze: 'off', concurrency: 2,
+  provider: 'claude', model: 'haiku', codexModel: 'gpt-6-luna', autoAnalyze: 'off', concurrency: 2,
   weights: DEFAULT_WEIGHTS, minScore: 0, acknowledgedPrivacy: false, enabled: true,
 };
+
+/** The model setting that applies to the currently selected provider. */
+export const activeModel = (s: Pick<Settings, 'provider' | 'model' | 'codexModel'>): string | null => (s.provider === 'codex' ? s.codexModel : s.model);

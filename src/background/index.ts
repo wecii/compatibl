@@ -3,6 +3,7 @@ import type { ResumeParseAI } from '../shared/schemas';
 import { AnalysisManager } from './analysis';
 import { HostError, NativeClient } from './native';
 import * as store from './store';
+import { activeModel } from '../shared/settings';
 
 const native = new NativeClient();
 /** key → tabs interested in status pushes. */
@@ -40,7 +41,7 @@ async function handle(req: BgRequest, tabId: number | undefined): Promise<BgResp
     case 'parseResume': {
       const s = await store.getSettings();
       if (!s.acknowledgedPrivacy) return { ok: false, error: { code: 'PRIVACY_NOT_ACKNOWLEDGED', message: 'Acknowledge the privacy notice first.' } };
-      const r = await native.request<'parseResume'>({ type: 'parseResume', provider: s.provider, model: s.model, text: req.text });
+      const r = await native.request<'parseResume'>({ type: 'parseResume', provider: s.provider, model: activeModel(s), text: req.text });
       return ok<ResumeParseAI>(r.result);
     }
     case 'discoverProviders': return ok((await native.request<'discover'>({ type: 'discover' }, 20_000)).providers);

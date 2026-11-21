@@ -101,7 +101,7 @@ export function App() {
               <option value="claude">Claude Code</option><option value="codex">OpenAI Codex CLI</option>
             </select></div>
           <div><label htmlFor="model">Model (optional)</label>
-            <input id="model" type="text" defaultValue={s.model ?? ''} placeholder="CLI default" onBlur={(e) => saveSettings({ model: e.target.value.trim() || null })} /></div>
+            <input id="model" key={s.provider} type="text" defaultValue={(s.provider === 'codex' ? s.codexModel : s.model) ?? ''} placeholder={s.provider === 'codex' ? 'Codex CLI default' : 'e.g. haiku (empty = CLI default)'} onBlur={(e) => saveSettings(s.provider === 'codex' ? { codexModel: e.target.value.trim() || null } : { model: e.target.value.trim() || null })} /></div>
         </div>
         <div className="row"><button type="button" onClick={checkHost}>Check host connection</button></div>
         <Msg m={host.msg} />

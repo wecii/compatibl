@@ -3,7 +3,7 @@ import type { ConvoStep, JobStatus } from '../shared/messages';
 import type { Trace } from '../shared/protocol';
 import { buildNormalizedJob, hasEnoughContent, inputContentHash } from '../shared/normalize';
 import type { JobExtractionInput, JobMatchResult, NormalizedJob, UserProfile } from '../shared/schemas';
-import type { Settings } from '../shared/settings';
+import { activeModel, type Settings } from '../shared/settings';
 import { HostError, type NativeClient } from './native';
 import * as store from './store';
 
@@ -132,7 +132,7 @@ export class AnalysisManager {
     if (!job) {
       this.emit(t.key, { state: 'analyzing', stage: 'normalizing' });
       const id = [...t.reqIds][0];
-      const res = await this.traced<'normalizeJob'>(t.key, 'normalize', settings.provider, settings.model, id, { type: 'normalizeJob', provider: settings.provider, model: settings.model, input: t.input });
+      const res = await this.traced<'normalizeJob'>(t.key, 'normalize', settings.provider, activeModel(settings), id, { type: 'normalizeJob', provider: settings.provider, model: activeModel(settings), input: t.input });
       if (t.cancelled) throw new HostError('CANCELLED', 'cancelled');
       job = await buildNormalizedJob(t.key, t.input, res.result);
       await store.putJob(job);
@@ -141,7 +141,7 @@ export class AnalysisManager {
     let analysis = t.force ? null : await store.getAnalysis(aKey);
     if (!analysis) {
       this.emit(t.key, { state: 'analyzing', stage: 'matching' });
-      const res = await this.traced<'analyzeMatch'>(t.key, 'match', settings.provider, settings.model, [...t.reqIds][0] + ':m', { type: 'analyzeMatch', provider: settings.provider, model: settings.model, job, profile: profile.profile });
+      const res = await this.traced<'analyzeMatch'>(t.key, 'match', settings.provider, activeModel(settings), [...t.reqIds][0] + ':m', { type: 'analyzeMatch', provider: settings.provider, model: activeModel(settings), job, profile: profile.profile });
       if (t.cancelled) throw new HostError('CANCELLED', 'cancelled');
       analysis = res.result;
       await store.putAnalysis(aKey, job.id, profile.version, analysis);

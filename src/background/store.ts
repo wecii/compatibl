@@ -99,7 +99,7 @@ export async function clearAll() { for (const s of STORES) await tx(s, 'readwrit
 export async function getSettings(): Promise<Settings> {
   const { settings } = (await chrome.storage.local.get('settings')) as { settings?: Partial<Settings> };
   const merged = { ...DEFAULT_SETTINGS, ...(settings ?? {}), weights: { ...DEFAULT_SETTINGS.weights, ...(settings?.weights ?? {}) } };
-  if (!merged.model) merged.model = DEFAULT_SETTINGS.model; // earlier versions stored null (= CLI default); haiku is the default now
+  if (!merged.model) merged.model = DEFAULT_SETTINGS.model; // earlier versions stored null; haiku is the Claude default now
   return merged;
 }
 export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {

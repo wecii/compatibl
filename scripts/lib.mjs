@@ -45,7 +45,7 @@ export function hostRoundTrip(wrapperPath, requests, timeoutMs = 20000) {
     child.stdout.on('data', (d) => {
       buf = Buffer.concat([buf, d]);
       while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32LE(0)) {
-        const n = buf.readUInt32LE(0); out.push(JSON.parse(buf.subarray(4, 4 + n).toString('utf8'))); buf = buf.subarray(4 + n);
+        const n = buf.readUInt32LE(0); const m = JSON.parse(buf.subarray(4, 4 + n).toString('utf8')); if (!m.event) out.push(m); buf = buf.subarray(4 + n);
       }
       if (out.length >= requests.length) { clearTimeout(timer); child.stdin.end(); child.kill(); resolve(out); }
     });

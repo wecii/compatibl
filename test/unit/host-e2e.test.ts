@@ -66,7 +66,7 @@ describe('host process (mock CLI)', () => {
     expect(r).toMatchObject({ ok: false, id: 'bad', error: { code: 'BAD_REQUEST' } });
   });
   it('unavailable provider', async () => {
-    const r = await mk({ JOBMATCH_CODEX_PATH: '/nonexistent/codex', PATH: '/nonexistent' }).call({ id: 'u', type: 'normalizeJob', provider: 'codex', input: jobInput() });
+    const r = await mk({ JOBMATCH_CODEX_PATH: '/nonexistent/codex', PATH: '/nonexistent', HOME: '/nonexistent' }).call({ id: 'u', type: 'normalizeJob', provider: 'codex', input: jobInput() });
     expect(r.error.code).toBe('PROVIDER_UNAVAILABLE');
   });
   it('exits when stdin closes', async () => {
