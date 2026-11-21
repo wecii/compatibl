@@ -7,6 +7,7 @@ const idFromHref = (h: string | null | undefined) => { const m = h ? ID_RE.exec(
 const JOB_LINK = 'a[href*="/jobs/view/"], a[href*="currentJobId="]';
 
 function cardId(el: HTMLElement): string | null {
+  if (el.matches(CK_CARD)) return idFromCard(el);
   const d = el.getAttribute('data-occludable-job-id') ?? el.getAttribute('data-job-id') ?? el.querySelector('[data-job-id]')?.getAttribute('data-job-id');
   if (d && /^\d+$/.test(d)) return d;
   const urn = el.getAttribute('data-entity-urn')?.match(/(\d{5,})$/);
@@ -14,18 +15,58 @@ function cardId(el: HTMLElement): string | null {
   return idFromHref(el.querySelector<HTMLAnchorElement>(JOB_LINK)?.getAttribute('href'));
 }
 
+type RawCard = { id: string; element: HTMLElement; input: ReturnType<typeof emptyInput> };
+const CK_CARD = '[componentkey^="job-card-component-ref"]';
+
+/** Job id of a card element: componentkey digits → job link inside → id-looking reference anywhere in its markup. */
+function idFromCard(el: Element): string | null {
+  const ck = /(\d{8,})/.exec(el.getAttribute('componentkey') ?? '')?.[1];
+  if (ck) return ck;
+  const link = el.querySelector(JOB_LINK);
+  const fromLink = link ? idFromHref(link.getAttribute('href')) : null;
+  if (fromLink) return fromLink;
+  return /(?:jobPosting\w*|currentJobId|jobs\/view)\D{0,4}(\d{8,})/.exec(el.outerHTML)?.[1] ?? null;
+}
+
+/** Visible text fragments of a card (leaf elements), de-duplicated (LinkedIn repeats the title for a11y). */
+function describeCard(el: HTMLElement, id: string, a: Element | null): RawCard | null {
+  const parts: string[] = [];
+  el.querySelectorAll('*').forEach((n) => {
+    if (n.children.length === 0 && !['SCRIPT', 'STYLE', 'svg', 'path'].includes(n.tagName)) {
+      const t = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (t && !/^(dismiss|promoted|viewed|easy apply|actively recruiting|be an early applicant)\b/i.test(t) && !parts.includes(t)) parts.push(t);
+    }
+  });
+  const link = a ?? el.querySelector(JOB_LINK);
+  const title = ((link?.getAttribute('aria-label') ?? '') || text(link) || parts[0] || '').replace(/\s+with verification$/i, '').trim();
+  if (!title || /\?\s*$/.test(title)) return null;
+  const rest = parts.filter((t) => t !== title && !title.includes(t) && !t.includes(title));
+  const input = emptyInput('linkedin', `https://www.linkedin.com/jobs/view/${id}/`);
+  input.jobKey = id; input.title = title;
+  input.company = rest[0] ?? null;
+  input.location = rest[1] ?? null;
+  input.workModel = inferWorkModel(rest.slice(1, 4).join(' | '));
+  return { id, element: el, input };
+}
+
 /**
- * Class-name-independent detection (LinkedIn ships obfuscated/changing classes): every link to /jobs/view/<id>
- * identifies a job; its card is the highest ancestor that still contains exactly one distinct job id.
+ * Class-name-independent detection (LinkedIn ships obfuscated/changing classes).
+ *  1. cards marked with componentkey="job-card-component-ref-…" (current search-results layout)
+ *  2. otherwise every job link (/jobs/view/<id> or ?currentJobId=<id>); its card is the highest ancestor holding exactly one job id.
  */
-function anchorCards(doc: Document): { id: string; element: HTMLElement; input: ReturnType<typeof emptyInput> }[] {
-  const out = new Map<string, { id: string; element: HTMLElement; input: ReturnType<typeof emptyInput> }>();
-  const links = [...doc.querySelectorAll<HTMLAnchorElement>(JOB_LINK)];
+function anchorCards(doc: Document): RawCard[] {
+  const out = new Map<string, RawCard>();
+  for (const el of doc.querySelectorAll<HTMLElement>(CK_CARD)) {
+    if (el.closest('[data-jm-badge],[data-jm-panel],[data-jm-list]')) continue;
+    const id = idFromCard(el);
+    if (!id || out.has(id)) continue;
+    const c = describeCard(el, id, null); if (c) out.set(id, c);
+  }
   const idsIn = (el: Element) => new Set([...el.querySelectorAll(JOB_LINK)].map((a) => idFromHref(a.getAttribute('href'))).filter(Boolean));
-  for (const a of links) {
+  for (const a of doc.querySelectorAll<HTMLAnchorElement>(JOB_LINK)) {
     const id = idFromHref(a.getAttribute('href'));
     if (!id || out.has(id)) continue;
-    if (a.closest('[data-jm-badge],[data-jm-panel]')) continue;
+    if (a.closest('[data-jm-badge],[data-jm-panel],[data-jm-list]')) continue;
     let el: HTMLElement = a;
     for (let i = 0; i < 8; i++) {
       const parent = el.parentElement;
@@ -34,23 +75,7 @@ function anchorCards(doc: Document): { id: string; element: HTMLElement; input: 
       el = parent;
     }
     if (el === a) el = a.parentElement ?? a;
-    // visible text fragments of the card (leaf elements), de-duplicated (LinkedIn repeats the title for a11y)
-    const parts: string[] = [];
-    el.querySelectorAll('*').forEach((n) => {
-      if (n.children.length === 0 && !['SCRIPT', 'STYLE', 'svg', 'path'].includes(n.tagName)) {
-        const t = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
-        if (t && !/^(dismiss|promoted|viewed|easy apply|actively recruiting|be an early applicant)\b/i.test(t) && !parts.includes(t)) parts.push(t);
-      }
-    });
-    const title = ((a.getAttribute('aria-label') ?? '') || parts[0] || text(a) || '').replace(/\s+with verification$/i, '').trim();
-    if (!title) continue;
-    const rest = parts.filter((t) => t !== title && !title.includes(t));
-    const input = emptyInput('linkedin', `https://www.linkedin.com/jobs/view/${id}/`);
-    input.jobKey = id; input.title = title;
-    input.company = rest[0] ?? null;
-    input.location = rest[1] ?? null;
-    input.workModel = inferWorkModel(rest.slice(1, 4).join(' | '));
-    out.set(id, { id, element: el, input });
+    const c = describeCard(el, id, a); if (c) out.set(id, c);
   }
   return [...out.values()];
 }
@@ -63,7 +88,7 @@ export const linkedin: SiteAdapter = {
   /** LinkedIn virtualizes its result list: placeholders already carry the job id before the card content renders. */
   listKeys(doc) {
     const ids = new Set<string>();
-    doc.querySelectorAll<HTMLElement>('[data-occludable-job-id],[data-job-id],[data-entity-urn*="jobPosting"]').forEach((e) => { const id = cardId(e); if (id) ids.add(id); });
+    doc.querySelectorAll<HTMLElement>(`[data-occludable-job-id],[data-job-id],[data-entity-urn*="jobPosting"],${CK_CARD}`).forEach((e) => { const id = cardId(e); if (id) ids.add(id); });
     doc.querySelectorAll<HTMLAnchorElement>(JOB_LINK).forEach((a) => { const id = idFromHref(a.getAttribute('href')); if (id) ids.add(id); });
     return [...ids].map((id) => `linkedin:${id}`);
   },

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { pickAdapter } from '../../src/content/adapters';
 
 it('detects cards without relying on LinkedIn class names or data attributes', () => {
@@ -36,4 +36,25 @@ it('detects cards whose links only carry ?currentJobId= (new search-results layo
   expect(cards.map((c) => c.key)).toEqual([1, 2, 3, 4, 5].map((n) => `linkedin:510000000${n}`));
   expect(cards[2].input).toMatchObject({ title: 'Job Title 3', company: 'Company 3' });
   expect(a.listKeys!(document)).toHaveLength(5);
+});
+
+describe('componentkey="job-card-component-ref-…" cards (current LinkedIn search-results layout)', () => {
+  const url = new URL('https://www.linkedin.com/jobs/search-results/?currentJobId=4488007729');
+  const card = (ck: string, inner: string) => `<div componentkey="${ck}"><div><div>${inner}</div></div></div>`;
+  it('uses the card marker and finds the id via inner link, componentkey digits or an embedded urn', () => {
+    document.body.innerHTML = `<main><div componentkey="SearchResultsMainContent">
+      ${card('job-card-component-ref-a1b2c3', '<a href="/jobs/search-results/?currentJobId=4488007729&eBP=x"><span>Software Engineer</span></a><span>Globex</span><span>Berlin (Hybrid)</span>')}
+      ${card('job-card-component-ref-4488007730', '<span>Backend Developer</span><span>Initech</span><span>Istanbul</span>')}
+      ${card('job-card-component-ref-zzz', '<span data-x="urn:li:fsd_jobPosting:4488007731">Data Engineer</span><span>Hooli</span><span>Remote</span>')}
+      ${card('job-card-component-ref-nothing', '<span>Mystery card without any id</span>')}
+      <h2>Bu arama sonuçları faydalı mıydı?</h2>
+    </div></main>`;
+    const a = pickAdapter(url);
+    const cards = a.extractCards(document, url);
+    expect(cards.map((c) => c.key)).toEqual(['linkedin:4488007729', 'linkedin:4488007730', 'linkedin:4488007731']);
+    expect(cards[0].input).toMatchObject({ title: 'Software Engineer', company: 'Globex', location: 'Berlin (Hybrid)', workModel: 'hybrid' });
+    expect(cards[1].input).toMatchObject({ title: 'Backend Developer', company: 'Initech' });
+    expect(cards[2].element.getAttribute('componentkey')).toBe('job-card-component-ref-zzz');
+    expect(a.listKeys!(document).sort()).toEqual(cards.map((c) => c.key).sort());
+  });
 });
