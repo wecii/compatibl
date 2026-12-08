@@ -6,8 +6,10 @@ import type { JobExtractionInput, JobMatchResult, NormalizedJob, UserProfile } f
 import { activeModel, type Settings } from '../shared/settings';
 import { HostError, type NativeClient } from './native';
 import * as store from './store';
-import { isApplied } from './applications';
+import { isApplied, getStage } from './applications';
 import { getStoredFlags } from './flags';
+import { getRecruiterMessages } from './recruiter-messages';
+import { getInterviewPreps } from './interview-prep';
 import { applyFlags, languageBlockers, makeFlags } from '../shared/flags';
 
 interface Task {
@@ -56,6 +58,25 @@ export class AnalysisManager {
 
   private hint(key: string, input: JobExtractionInput) { return { jobId: key, url: input.url || null, applyUrl: input.applyUrl, title: input.title, company: input.company }; }
 
+  /** Same job id → remembered alias → URL/title+company alias. An alias hit is remembered, so a listing card (no apply URL / full text) shows the score without opening the job first. */
+  private async resolveLoose(key: string, input: JobExtractionInput, settings: Awaited<ReturnType<AnalysisManager['getCtx']>>['settings'], profile: NonNullable<Awaited<ReturnType<AnalysisManager['getCtx']>>['profile']>) {
+    const own = await store.getLatestResolved(key, settings, profile);
+    if (own) return own;
+    const target = await store.getAliasTarget(key);
+    const viaAlias = target ? await store.getLatestResolved(target, settings, profile) : null;
+    if (viaAlias) return viaAlias;
+    const found = await store.findAliasResolved(this.hint(key, input), settings, profile);
+    if (found) await store.putAlias(key, found.result.jobId).catch(() => undefined);
+    return found;
+  }
+
+  /** The candidate's raw base CV / notes: the structured profile has no education and can miss skills, so the match must also read the source text. */
+  private async cvContext(): Promise<{ cvText?: string; notes?: string }> {
+    const docs = await store.getDocs().catch(() => null);
+    const cvText = docs?.baseCv.trim().slice(0, 60000); const notes = docs?.candidateNotes?.trim().slice(0, 20000);
+    return { ...(cvText ? { cvText } : {}), ...(notes ? { notes } : {}) };
+  }
+
   /** Cached status only; never starts AI work. */
   async lookup(key: string, input: JobExtractionInput): Promise<JobStatus> {
     if (this.running.has(key)) return { state: 'analyzing', stage: 'matching' };
@@ -74,11 +95,11 @@ export class AnalysisManager {
         const an = job && (await store.getAnalysis(aKey));
         if (job && an) return this.finish(job, profile, an, settings, aKey, wh, true);
         // content differs from what was analyzed (other source text, e.g. fetched/external apply page) → match by job id, then alias
-        const x = (await store.getLatestResolved(key, settings, profile)) ?? (await store.findAliasResolved(this.hint(key, input), settings, profile));
+        const x = await this.resolveLoose(key, input, settings, profile);
         if (x) return this.done(key, x.job, x.result, true, profile);
       } else {
         // Job ids are unique per platform, so no title comparison (card and detail titles differ in whitespace/suffixes).
-        const x = (await store.getLatestResolved(key, settings, profile)) ?? (await store.findAliasResolved(this.hint(key, input), settings, profile));
+        const x = await this.resolveLoose(key, input, settings, profile);
         if (x) return this.done(key, x.job, x.result, true, profile);
         return { state: 'preliminary', reason: 'Only listing metadata is available. Open the job to analyze it.' };
       }
@@ -149,7 +170,7 @@ export class AnalysisManager {
     let analysis = t.force ? null : await store.getAnalysis(aKey);
     if (!analysis) {
       this.emit(t.key, { state: 'analyzing', stage: 'matching' });
-      const res = await this.traced<'analyzeMatch'>(t.key, 'match', settings.provider, activeModel(settings), [...t.reqIds][0] + ':m', { type: 'analyzeMatch', provider: settings.provider, model: activeModel(settings), job, profile: profile.profile });
+      const res = await this.traced<'analyzeMatch'>(t.key, 'match', settings.provider, activeModel(settings), [...t.reqIds][0] + ':m', { type: 'analyzeMatch', provider: settings.provider, model: activeModel(settings), job, profile: profile.profile, ...(await this.cvContext()) });
       if (t.cancelled) throw new HostError('CANCELLED', 'cancelled');
       analysis = res.result;
       await store.putAnalysis(aKey, job.id, profile.version, analysis);
@@ -165,9 +186,9 @@ export class AnalysisManager {
   }
 
   /** The one place a finished status is built: stored result + the user's flags (language / NotCompatibl) + applied. */
-  private async done(key: string, job: NormalizedJob, result: JobMatchResult, cached: boolean, profile: { profile: UserProfile }): Promise<JobStatus> {
-    const flags = makeFlags(languageBlockers(job, profile.profile), (await getStoredFlags())[key]);
-    return { state: 'done', result: applyFlags(result, flags), job, cached, applied: await isApplied(key), flags };
+  private async done(key: string, job: NormalizedJob, result: JobMatchResult, cached: boolean, profile: { profile: UserProfile; version: string }): Promise<JobStatus> {
+    const flags = makeFlags(languageBlockers(job, profile.profile), (await getStoredFlags(profile.version))[key]);
+    return { state: 'done', result: applyFlags(result, flags), job, cached, applied: await isApplied(key, profile.version), stage: await getStage(key, profile.version), interviewPrep: (await getInterviewPreps(profile.version))[key] ?? null, flags, recruiterMessage: (await getRecruiterMessages(profile.version))[key] ?? null };
   }
 
   /** Re-emit the finished status of a job after one of its flags changed (no AI, no re-analysis). */

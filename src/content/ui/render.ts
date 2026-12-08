@@ -1,6 +1,8 @@
+import { APP_STAGES, STAGE_ICON, STAGE_LABEL, type AppStage } from '../../shared/stages';
 import type { ConvoStep, JobStatus, TailorDoc, TailorOutcome } from '../../shared/messages';
-import type { JobMatchResult } from '../../shared/schemas';
+import type { InterviewPrep, JobMatchResult } from '../../shared/schemas';
 import { h } from './dom';
+import { prepText } from '../../shared/prep';
 
 const LABELS: Record<JobMatchResult['label'], string> = { strong: 'Strong Match', good: 'Good Match', partial: 'Partial Match', weak: 'Weak Match', blocked: 'Blocked by constraint', incompatible: 'Not compatible', insufficient: 'Not enough info' };
 
@@ -23,16 +25,22 @@ export function badgeInfo(s: JobStatus): { cls: string; text: string; title: str
 const list = (items: string[], empty = 'None') => items.length ? h('ul', {}, items.map((i) => h('li', {}, i))) : h('div', { class: 'mut' }, empty);
 const chips = (items: string[], cls: string) => h('div', {}, items.map((i) => h('span', { class: `chip ${cls}` }, i)));
 
-export interface Actions { analyze(force: boolean): void; openSettings(): void; cancel(): void; setApplied(applied: boolean): void; openJobs(): void; tailor(doc: TailorDoc): void; setFlag(flag: 'language' | 'notCompatible', value: boolean | null): void }
+export interface Actions { analyze(force: boolean): void; openSettings(): void; cancel(): void; setApplied(applied: boolean): void; setStage(stage: AppStage | null): void; openJobs(): void; tailor(doc: TailorDoc): void; recruiterMessage(note: string): void; interviewPrep(): void; interviewGuide(interviewer: string): void; setFlag(flag: 'language' | 'notCompatible', value: boolean | null): void }
 
 /** Per-document generation state, owned by the panel (survives re-renders). */
 export type DocState = { state: 'idle' } | { state: 'running' } | { state: 'done'; outcome: TailorOutcome } | { state: 'error'; message: string };
 export type DocStates = Record<TailorDoc, DocState>;
+/** Recruiter-message draft state (only for applied jobs). */
+export interface MsgView { st: MsgState; note: string; onNote(v: string): void }
+/** Interview-preparation state (only for applied jobs). */
+export type PrepState = { state: 'idle' } | { state: 'running' } | { state: 'done'; prep: InterviewPrep } | { state: 'error'; message: string };
+export type MsgState = { state: 'idle' } | { state: 'running' } | { state: 'done'; text: string } | { state: 'error'; message: string };
 
 /** Result body used by both the badge popover (compact) and the side panel (full). */
-export function statusBody(s: JobStatus, a: Actions, full: boolean, docs?: DocStates): HTMLElement {
+export function statusBody(s: JobStatus, a: Actions, full: boolean, docs?: DocStates, msg?: MsgView, prep?: PrepState, profileName?: string): HTMLElement {
   const root = h('div');
   const info = badgeInfo(s);
+  if (profileName) root.append(h('div', { class: 'profile-label' }, `Profile: ${profileName}`));
   if (s.state !== 'done') {
     root.append(h('div', { class: 'score' }, h('span', { class: 'lab' }, info.text)));
     if (s.state === 'failed') root.append(h('div', { class: 'alert', role: 'alert' }, s.message), h('div', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => a.analyze(true) }, 'Retry')));
@@ -66,6 +74,7 @@ export function statusBody(s: JobStatus, a: Actions, full: boolean, docs?: DocSt
     root.append(h('h4', {}, 'Matched'), chips(r.matchedRequirements, 'ok'));
     if (r.partialMatches.length) root.append(h('h4', {}, 'Partial'), chips(r.partialMatches, 'part'));
     if (r.insufficientInfo.length) root.append(h('h4', {}, 'Insufficient information'), chips(r.insufficientInfo, ''));
+    if (r.improvements?.length) root.append(h('h4', {}, 'Improvements (soft skills to add to your CV)'), chips(r.improvements, 'part'));
     if (r.concerns.length) root.append(h('h4', {}, 'Concerns'), list(r.concerns));
   }
   root.append(h('h4', {}, 'Summary'), h('div', {}, r.explanation));
@@ -73,7 +82,40 @@ export function statusBody(s: JobStatus, a: Actions, full: boolean, docs?: DocSt
     h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => a.analyze(true) }, 'Reanalyze'),
       h('button', { class: `btn ${s.applied ? 'pri' : ''}`, 'aria-pressed': String(s.applied), onclick: () => a.setApplied(!s.applied) }, s.applied ? 'Applied ✓ (undo)' : 'Mark as applied'),
       h('button', { class: 'btn', onclick: a.openJobs }, 'All analyzed jobs')));
+  if (full && s.applied) root.append(h('h4', {}, 'Application status'), h('div', { class: 'row', role: 'group', 'aria-label': 'Application status' },
+    ...APP_STAGES.map((st) => h('button', { class: `btn ${s.stage === st ? 'pri' : ''}`, 'aria-pressed': String(s.stage === st), title: s.stage === st ? 'Click again to clear' : `Mark as ${STAGE_LABEL[st].toLowerCase()}`, onclick: (e: Event) => { if (st === 'invited' && s.stage !== 'invited') invitedForm((e.currentTarget as HTMLElement).parentElement!, a); else a.setStage(s.stage === st ? null : st); } }, `${STAGE_ICON[st]} ${STAGE_LABEL[st]}`))));
   if (full && docs) root.append(docsSection(docs, a));
+  if (full && prep && s.applied) root.append(prepSection(prep, a));
+  if (full && msg && s.applied) root.append(recruiterSection(msg, a));
+  return root;
+}
+
+/** "Interview preparation": what to watch for, how to prepare, keywords. Generated on demand and saved locally. */
+function prepSection(p: PrepState, a: Actions): HTMLElement {
+  const root = h('div', {}, h('h4', {}, 'Interview preparation'),
+    h('button', { class: 'btn pri', disabled: p.state === 'running', onclick: () => a.interviewPrep() }, p.state === 'running' ? 'Preparing…' : p.state === 'done' ? 'Regenerate interview prep' : 'Interview prep'));
+  if (p.state === 'error') root.append(h('div', { class: 'alert', role: 'alert' }, p.message));
+  if (p.state === 'done') {
+    const pr = p.prep;
+    root.append(h('h4', {}, 'What to pay attention to'), list(pr.attentionPoints), h('h4', {}, 'How to prepare'), list(pr.preparationTips), h('h4', {}, 'Keywords'), chips(pr.keywords, 'ok'),
+      h('button', { class: 'btn', style: 'margin-top:6px', onclick: () => { void navigator.clipboard?.writeText(prepText(pr)); } }, 'Copy'));
+  }
+  return root;
+}
+
+/** "Recruiter message": drafts the note to send after applying. Shown for review/copy only; nothing is sent. */
+function recruiterSection(v: MsgView, a: Actions): HTMLElement {
+  const m = v.st;
+  const root = h('div', {}, h('h4', {}, 'Message to the recruiter'),
+    h('textarea', { rows: '3', placeholder: 'Optional: tell me what to emphasize or how to write it (e.g. mention my Kubernetes work, keep it shorter)…', 'aria-label': 'Note for the recruiter message', style: 'width:100%;box-sizing:border-box;margin:4px 0', oninput: (e: Event) => v.onNote((e.target as HTMLTextAreaElement).value) }, v.note),
+    h('button', { class: 'btn pri', disabled: m.state === 'running', onclick: () => a.recruiterMessage(v.note) }, m.state === 'running' ? 'Writing message…' : m.state === 'done' ? 'Regenerate message' : 'Generate recruiter message'));
+  if (m.state === 'error') root.append(h('div', { class: 'alert', role: 'alert' }, m.message));
+  if (m.state === 'done') {
+    const ta = h('textarea', { readonly: 'true', rows: '14', 'aria-label': 'Recruiter message', style: 'width:100%;margin-top:6px;box-sizing:border-box' }) as HTMLTextAreaElement;
+    ta.value = m.text;
+    root.append(ta, h('div', { class: 'mut' }, 'Replace [Name] with the recruiter’s name. Nothing is sent automatically.'),
+      h('button', { class: 'btn', onclick: () => { void navigator.clipboard?.writeText(m.text); } }, 'Copy'));
+  }
   return root;
 }
 
@@ -162,4 +204,17 @@ export function convoView(steps: ConvoStep[], expanded: Set<string>, rerender: (
 function block(id: string, title: string, text: string, expanded: Set<string>, _rerender: () => void): HTMLElement {
   return h('details', { open: expanded.has(id), ontoggle: (e: Event) => { const d = e.target as HTMLDetailsElement; if (d.open) expanded.add(id); else expanded.delete(id); } },
     h('summary', {}, `${title} (${fmt(text.length)} chars)`), h('pre', { class: 'pre' }, text));
+}
+
+/** Replaces the status buttons with a small form asking who interviews (default Recruiter); optionally builds the interview PDF. */
+function invitedForm(group: HTMLElement, a: Actions): void {
+  const input = h('input', { type: 'text', value: 'Recruiter', 'aria-label': 'Interviewer title', maxlength: '100', style: 'width:100%;box-sizing:border-box;margin:4px 0' }) as HTMLInputElement;
+  const title = () => input.value.trim() || 'Recruiter';
+  const orig = [...group.childNodes];
+  const done = (msg: string) => group.replaceChildren(h('div', { class: 'mut' }, msg));
+  group.replaceChildren(h('div', {}, h('div', {}, 'Who will interview you? (title)'), input,
+    h('div', { class: 'row' },
+      h('button', { class: 'btn pri', onclick: () => { a.setStage('invited'); a.interviewGuide(title()); done('Invited ✓ · preparing the interview PDF (see the Jobs page / toolbar badge)…'); } }, 'Invited + prepare PDF'),
+      h('button', { class: 'btn', onclick: () => { a.setStage('invited'); done('Invited ✓'); } }, 'Invited only'),
+      h('button', { class: 'btn', onclick: () => group.replaceChildren(...orig) }, 'Cancel'))));
 }

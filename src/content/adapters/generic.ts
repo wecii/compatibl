@@ -72,6 +72,41 @@ function semantic(doc: Document, url: URL): { input: ReturnType<typeof emptyInpu
   return { input, h1 };
 }
 
+const MODAL_SEL = '[role="dialog"], [aria-modal="true"], dialog[open], [class*="modal" i], [class*="dialog" i], [class*="drawer" i], [class*="popup" i], [class*="overlay" i]';
+const JOB_ID_PARAM = /^(job_?id|gh_jid|jid|job|posting_?id|position_?id|opening_?id)$/i;
+const visible = (el: HTMLElement) => { const v = el.ownerDocument.defaultView; if (!v) return true; const st = v.getComputedStyle(el); return st.display !== 'none' && st.visibility !== 'hidden'; };
+
+/** Postings that open inside an in-page modal/drawer (SPA career pages: the list is on the page, the detail is appended on click). */
+function modalDetail(doc: Document, url: URL): { input: ReturnType<typeof emptyInput>; key: string; anchor: HTMLElement } | null {
+  let idParam: string | null = null;
+  for (const [k, v] of url.searchParams) if (JOB_ID_PARAM.test(k) && v) { idParam = v; break; }
+  const mods = [...doc.querySelectorAll<HTMLElement>(MODAL_SEL)].filter(visible);
+  let best: HTMLElement | null = null; let bestLen = 0;
+  for (const m of mods) {
+    if (m.querySelector(MODAL_SEL) && [...m.querySelectorAll<HTMLElement>(MODAL_SEL)].some(visible)) continue; // prefer the innermost
+    const l = (m.textContent ?? '').length;
+    if (l >= 300 && l < 30000 && l > bestLen) { best = m; bestLen = l; }
+  }
+  if (!best) return null;
+  const desc = htmlToText(best.querySelector('[class*="greenhouse" i], [class*="description" i], [class*="content" i]') ?? best);
+  const body = htmlToText(best);
+  const sections = (body.match(SECTION_WORDS) ?? []).length;
+  if (!(sections >= 2 || (idParam && sections >= 1 && body.length >= 600))) return null;
+  const head = best.querySelector<HTMLElement>('h1, h2, h3, [class*="title" i]');
+  const title = text(head);
+  if (!title || title.length > 150) return null;
+  const input = emptyInput('generic', url.toString());
+  input.title = title;
+  input.company = doc.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content || null;
+  input.location = text(first(best, ['[class*="location" i]', '[itemprop="jobLocation"]']));
+  input.workModel = inferWorkModel(input.location);
+  input.description = (desc.length >= 200 ? desc : body);
+  input.jobKey = idParam;
+  const apply = first<HTMLAnchorElement>(best, ['a[href*="apply" i]']);
+  input.applyUrl = abs(apply?.getAttribute('href'), url) ?? url.toString();
+  return { input, key: stableKey('generic', idParam ? `${url.hostname}-${idParam}` : null, `${url.origin}${url.pathname}#${contentKey(title)}`), anchor: head! };
+}
+
 export const generic: SiteAdapter = {
   id: 'generic',
   matches: () => true,
@@ -88,6 +123,8 @@ export const generic: SiteAdapter = {
       if (md) return { key: stableKey('generic', null, url.toString()), input: md, anchor: first(doc, ['h1']) };
       const sem = semantic(doc, url);
       if (sem) return { key: stableKey('generic', null, url.toString()), input: sem.input, anchor: sem.h1 };
+      const mod = modalDetail(doc, url);
+      if (mod) return { key: mod.key, input: mod.input, anchor: mod.anchor };
     } catch { /* fall through */ }
     return null;
   },

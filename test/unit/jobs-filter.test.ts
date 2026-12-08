@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_FILTERS, applyFilters, distinct, sortRows } from '../../src/jobs/filter';
+import { EMPTY_FILTERS, applyFilters, distinct, queryJobs, sortRows } from '../../src/jobs/filter';
 import type { AnalyzedRow } from '../../src/shared/messages';
 
 const row = (id: string, o: { title: string; company?: string; score: number | null; label?: string; applied?: boolean; at: string; wm?: string; country?: string; viol?: string[]; skills?: string[]; platform?: string; lang?: boolean; nc?: boolean }): AnalyzedRow => ({
-  jobId: id, analyzedAt: o.at, applied: !!o.applied, appliedAt: o.applied ? o.at : null, flags: { language: { detected: o.lang ? ['German (B2)'] : [], override: null, active: !!o.lang }, notCompatible: !!o.nc },
+  jobId: id, analyzedAt: o.at, applied: !!o.applied, appliedAt: o.applied ? o.at : null, recruiterMessage: null, flags: { language: { detected: o.lang ? ['German (B2)'] : [], override: null, active: !!o.lang }, notCompatible: !!o.nc },
   job: { id, metadata: { title: o.title, company: o.company ?? 'Acme', seniority: 'Senior', employmentType: 'Full-time', descriptionLanguage: 'en' }, location: { country: o.country ?? 'Germany', city: 'Berlin', workModel: (o.wm ?? 'hybrid') as never, remoteRestrictions: [] },
     requirements: { mustHave: (o.skills ?? []).map((s) => ({ text: s, skills: [s], kind: 'skill', explicit: true, evidence: null })), niceToHave: [], languages: [], experience: [] }, responsibilities: [], source: { platform: o.platform ?? 'linkedin', url: 'u', applyUrl: null, extractedAt: '', contentHash: '' } } as never,
   result: { overallScore: o.score, label: o.label ?? 'good', hardConstraintViolations: o.viol ?? [], explanation: '' } as never,
@@ -24,6 +24,10 @@ describe('jobs page filters', () => {
   it('filters by application status', () => {
     expect(applyFilters(rows, { ...EMPTY_FILTERS, applied: 'applied' }).map((r) => r.jobId)).toEqual(['b']);
     expect(applyFilters(rows, { ...EMPTY_FILTERS, applied: 'not-applied' }).map((r) => r.jobId)).toEqual(['a', 'c', 'd']);
+    const staged = rows.map((r) => (r.jobId === 'b' ? { ...r, stage: 'invited' as const } : r));
+    expect(applyFilters(staged, { ...EMPTY_FILTERS, applied: 'invited' }).map((r) => r.jobId)).toEqual(['b']);
+    expect(applyFilters(staged, { ...EMPTY_FILTERS, applied: 'rejected' })).toEqual([]);
+    expect(queryJobs(staged, { filters: EMPTY_FILTERS, sort: { key: 'recent', desc: true }, offset: 0, limit: 10 }).stages).toMatchObject({ invited: 1, rejected: 0 });
   });
   it('filters by score, label, work model, country, platform, company, violations', () => {
     const ids = (f: Partial<typeof EMPTY_FILTERS>) => applyFilters(rows, { ...EMPTY_FILTERS, ...f }).map((r) => r.jobId);
@@ -51,5 +55,32 @@ describe('jobs page filters', () => {
     const ids = (f: Partial<typeof EMPTY_FILTERS>) => applyFilters(r, { ...EMPTY_FILTERS, ...f }, Date.parse('2026-11-19T00:00:00Z')).map((x) => x.jobId);
     expect(ids({ language: 'requires' })).toEqual(['l']); expect(ids({ language: 'none' })).toEqual(['n', 'ok']);
     expect(ids({ notCompatible: 'only' })).toEqual(['n']); expect(ids({ notCompatible: 'hide' })).toEqual(['l', 'ok']);
+  });
+});
+
+describe('jobs page paging (queryJobs)', () => {
+  const q = (o: Partial<import('../../src/shared/messages').JobsQuery> = {}) => ({ filters: EMPTY_FILTERS, sort: { key: 'recent' as const, desc: true }, offset: 0, limit: 2, ...o });
+  it('slices after sorting and reports totals', async () => {
+    const { queryJobs } = await import('../../src/jobs/filter');
+    const p1 = queryJobs(rows, q()), p2 = queryJobs(rows, q({ offset: 2 }));
+    expect(p1.rows.map((r) => r.jobId)).toEqual(['b', 'c']);
+    expect(p2.rows.map((r) => r.jobId)).toEqual(['a', 'd']);
+    expect([p1.total, p1.all, p1.applied]).toEqual([4, 4, 1]);
+  });
+  it('total reflects filters while options stay unfiltered', async () => {
+    const { queryJobs } = await import('../../src/jobs/filter');
+    const p = queryJobs(rows, q({ filters: { ...EMPTY_FILTERS, applied: 'applied' } }));
+    expect(p.total).toBe(1); expect(p.all).toBe(4); expect(p.options.platform).toEqual(['lever', 'linkedin']);
+  });
+});
+
+describe('appliedPerDay', () => {
+  it('zero-fills and counts applications per local day', async () => {
+    const { appliedPerDay } = await import('../../src/jobs/filter');
+    const now = new Date(2026, 5, 10, 12).getTime();
+    const mk = (d: Date, applied = true) => ({ applied, appliedAt: d.toISOString() }) as never;
+    const out = appliedPerDay([mk(new Date(2026, 5, 10, 9)), mk(new Date(2026, 5, 10, 18)), mk(new Date(2026, 5, 8, 10)), mk(new Date(2026, 5, 9), false), mk(new Date(2026, 4, 1))], 5, now);
+    expect(out.map((d) => d.count)).toEqual([0, 0, 1, 0, 2]);
+    expect(out[4]!.day).toBe('2026-06-10');
   });
 });

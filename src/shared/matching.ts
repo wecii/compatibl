@@ -98,7 +98,11 @@ export function computeMatch(job: NormalizedJob, profile: UserProfile, analysis:
     ...job.requirements.mustHave.map((r) => ({ r, imp: 'must' as const })),
     ...job.requirements.niceToHave.map((r) => ({ r, imp: 'nice' as const })),
   ];
-  const outcomes = allReqs.map(({ r, imp }) => ({ o: evalRequirement(r, imp, skillSet, aiMap), kind: r.kind }));
+  // Soft skills / attitudes (no concrete technology, not education/experience/certification) can't be verified from a CV:
+  // never scored, never a gap; reported as "improvements" to weave into the CV.
+  const isSoft = (r: { kind: string; skills: string[] }) => r.skills.map(normSkill).filter(Boolean).length === 0 && (r.kind === 'other' || r.kind === 'skill');
+  const improvements = [...new Set(allReqs.filter(({ r }) => isSoft(r)).map(({ r }) => r.text))];
+  const outcomes = allReqs.filter(({ r }) => !isSoft(r)).map(({ r, imp }) => ({ o: evalRequirement(r, imp, skillSet, aiMap), kind: r.kind }));
   const techOut = outcomes.filter((x) => x.kind === 'skill' || x.kind === 'certification' || x.kind === 'other');
   const expOut = outcomes.filter((x) => x.kind === 'experience' || x.kind === 'education');
   const reqWeight = (o: ReqOutcome) => (o.importance === 'must' ? 2 : 1);
@@ -226,7 +230,7 @@ export function computeMatch(job: NormalizedJob, profile: UserProfile, analysis:
     schemaVersion: MATCH_SCHEMA_VERSION, jobId: job.id, profileVersion: opts.profileVersion, configVersion: MATCH_CONFIG_VERSION,
     overallScore, rawScore: insufficientData ? null : rawScore, capped, confidence, label,
     categories: { technical: pct(technical), experience: pct(experience), responsibilities: pct(responsibilities), location: pct(location), language: pct(language) },
-    weightsUsed, matchedRequirements: matched, missingRequirements: missing, partialMatches: partial, insufficientInfo: insufficient,
+    weightsUsed, matchedRequirements: matched, missingRequirements: missing, partialMatches: partial, insufficientInfo: insufficient, improvements,
     hardConstraintViolations: violations, strengths, concerns, explanation: parts.join(' '), outcomes: allOut, analyzedAt: (opts.now ?? new Date()).toISOString(),
   };
 }

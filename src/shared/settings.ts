@@ -15,12 +15,15 @@ export interface Settings {
   weights: Weights;
   /** Listing filter: dim jobs under this score (0 = off). */
   minScore: number;
+  /** After a fresh analysis, automatically run "Improve CV" when the score is at or below autoImproveCvMaxScore. */
+  autoImproveCv: boolean;
+  autoImproveCvMaxScore: number; // 0..100
   acknowledgedPrivacy: boolean;
   enabled: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
   provider: 'claude', model: 'haiku', codexModel: 'gpt-6-luna', autoAnalyze: 'off', concurrency: 2,
-  weights: DEFAULT_WEIGHTS, minScore: 0, acknowledgedPrivacy: false, enabled: true,
+  weights: DEFAULT_WEIGHTS, minScore: 0, autoImproveCv: false, autoImproveCvMaxScore: 65, acknowledgedPrivacy: false, enabled: true,
 };
 
 /** The model setting that applies to the currently selected provider. */

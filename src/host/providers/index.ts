@@ -1,9 +1,9 @@
 import type { z } from 'zod';
 import type { ProviderInfo, Request, Trace, Usage } from '../../shared/protocol';
-import { JobNormalizationAISchema, MatchAnalysisSchema, ResumeParseAISchema, TailoredCoverLetterAISchema, TailoredCvAISchema } from '../../shared/schemas';
+import { InterviewPrepAISchema, InterviewGuideAISchema, JobNormalizationAISchema, MatchAnalysisSchema, RecruiterMessageAISchema, ResumeParseAISchema, TailoredCoverLetterAISchema, TailoredCvAISchema } from '../../shared/schemas';
 import { HostError } from '../common';
 import type { HostConfig } from '../config';
-import { answerQuestionsPrompt, analyzeMatchPrompt, normalizeJobPrompt, parseResumePrompt, tailorCoverLetterPrompt, tailorCvPrompt } from '../prompts';
+import { answerQuestionsPrompt, analyzeMatchPrompt, interviewGuidePrompt, interviewPrepPrompt, normalizeJobPrompt, parseResumePrompt, recruiterMessagePrompt, tailorCoverLetterPrompt, tailorCvPrompt } from '../prompts';
 import { ClaudeProvider } from './claude';
 import { CodexProvider } from './codex';
 import { FormAnswersAISchema } from '../../shared/forms';
@@ -21,7 +21,7 @@ export async function discoverAll(p: Record<string, AIProvider>): Promise<Provid
 const SCHEMAS: Record<Task, z.ZodType> = {
   normalizeJob: JobNormalizationAISchema, analyzeMatch: MatchAnalysisSchema, parseResume: ResumeParseAISchema,
   tailorCv: TailoredCvAISchema, tailorCoverLetter: TailoredCoverLetterAISchema,
-  answerQuestions: FormAnswersAISchema,
+  answerQuestions: FormAnswersAISchema, recruiterMessage: RecruiterMessageAISchema, interviewPrep: InterviewPrepAISchema, interviewGuide: InterviewGuideAISchema,
 };
 
 type AiRequest = Extract<Request, { type: Task }>;
@@ -32,14 +32,17 @@ const cap = (t: string) => (t.length > CAP ? `${t.slice(0, CAP)}\n…[truncated 
 /** Run an AI task; returns strictly validated output plus the exact exchange (for the UI's "conversation" view). */
 export async function runTaskTraced(provider: AIProvider, req: AiRequest, signal: AbortSignal, onStart?: (prompt: string) => void): Promise<{ data: unknown; trace: Trace }> {
   const prompt = req.type === 'normalizeJob' ? normalizeJobPrompt(req.input)
-    : req.type === 'analyzeMatch' ? analyzeMatchPrompt(req.job, req.profile)
+    : req.type === 'analyzeMatch' ? analyzeMatchPrompt(req.job, req.profile, { cvText: req.cvText, notes: req.notes })
     : req.type === 'tailorCv' ? tailorCvPrompt(req)
     : req.type === 'tailorCoverLetter' ? tailorCoverLetterPrompt(req)
+    : req.type === 'interviewGuide' ? interviewGuidePrompt(req)
+    : req.type === 'interviewPrep' ? interviewPrepPrompt(req)
+    : req.type === 'recruiterMessage' ? recruiterMessagePrompt(req)
     : req.type === 'answerQuestions' ? answerQuestionsPrompt(req) : parseResumePrompt(req.text);
   const schema = SCHEMAS[req.type];
   onStart?.(cap(prompt));
   const t0 = Date.now(); let usage: Usage | null = null;
-  const raw = await provider.run(req.type, prompt, toJsonSchema(schema), signal, { model: req.model, onUsage: (u) => { usage = u; } });
+  const raw = await provider.run(req.type, prompt, toJsonSchema(schema), signal, { model: req.model, research: req.type === 'interviewGuide', onUsage: (u) => { usage = u; } });
   const v = strictParse(schema, raw);
   if (!v.ok) throw new HostError('INVALID_OUTPUT', `provider output failed validation: ${v.message}`);
   let response: string | null = null; try { response = cap(JSON.stringify(raw, null, 2)); } catch { /* ignore */ }

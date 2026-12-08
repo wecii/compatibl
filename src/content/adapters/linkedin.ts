@@ -80,6 +80,30 @@ function anchorCards(doc: Document): RawCard[] {
   return [...out.values()];
 }
 
+/** Class-independent description lookup: the container that follows the "About the job" heading (any locale-agnostic fallback: longest text block under #job-details-like markers). */
+function fallbackDescription(doc: Document): HTMLElement | null {
+  const heads = [...doc.querySelectorAll<HTMLElement>('h1,h2,h3,h4,span,p,div')].filter((e) => e.children.length === 0 && /^(about the job|job description|iş hakkında|iş tanımı|ilan hakkında|über die stelle|à propos de l.offre)$/i.test((e.textContent ?? '').trim()));
+  for (const h of heads) {
+    if (h.closest('[data-jm-badge],[data-jm-panel],[data-jm-list]')) continue;
+    let el: HTMLElement | null = h;
+    for (let i = 0; i < 6 && el; i++) {
+      const parent: HTMLElement | null = el.parentElement;
+      if (!parent || parent === doc.body || parent.tagName === 'MAIN') break;
+      el = parent;
+      if ((el.textContent ?? '').trim().length >= 300) return el;
+    }
+  }
+  return null;
+}
+
+/** "Title | Company | LinkedIn" (or "Company hiring Title in City | LinkedIn") from the tab title. */
+function titleFromDocTitle(doc: Document): { title: string | null; company: string | null } {
+  const t = (doc.title ?? '').replace(/^\(\d+\)\s*/, '').replace(/\s*\|\s*LinkedIn\s*$/i, '').trim();
+  const parts = t.split(/\s+\|\s+/);
+  if (parts.length >= 2) return { title: parts[0] || null, company: parts[1] || null };
+  return { title: t || null, company: null };
+}
+
 const CARD_SELS = ['li[data-occludable-job-id]', 'div[data-job-id]', 'li.jobs-search-results__list-item', 'div.job-card-container', 'div.base-card.job-search-card', 'li.scaffold-layout__list-item'];
 
 export const linkedin: SiteAdapter = {
@@ -121,7 +145,11 @@ export const linkedin: SiteAdapter = {
     try {
       const pane = first(doc, ['.jobs-search__job-details--container', '.jobs-search__job-details', '.jobs-details', '.job-view-layout', '.details-pane__content', 'main']) ?? doc.body;
       const descEl = first(pane, ['.jobs-description__content', '.jobs-box__html-content', '#job-details', '.show-more-less-html__markup', '.description__text', '[class*="jobs-description"]', '[data-testid="expandable-text-box"]', '[componentkey*="JobDetails"]']) ?? first(doc, ['#job-details', '[class*="jobs-description"]', '[data-testid="expandable-text-box"]']);
-      const description = htmlToText(descEl);
+      let description = htmlToText(descEl);
+      if (description.length < 50) {
+        const fb = fallbackDescription(doc);
+        if (fb) description = htmlToText(fb).replace(/^(about the job|job description|iş hakkında|iş tanımı|ilan hakkında)\s*/i, '');
+      }
       if (description.length < 50) return null;
       const id = url.searchParams.get('currentJobId') ?? idFromHref(url.pathname) ?? pane.querySelector('[data-job-id]')?.getAttribute('data-job-id') ?? idFromHref(first(pane, ['a[href*="/jobs/view/"]'])?.getAttribute('href'));
       // Title candidates in priority order. NEVER fall back to a bare h2: LinkedIn puts widgets such as
@@ -135,11 +163,13 @@ export const linkedin: SiteAdapter = {
       ];
       let titleEl: HTMLElement | null = null; let title: string | null = null;
       for (const c of candidates) { const t = clean(c ? (text(c) ?? c.getAttribute('aria-label')) : null); if (plausible(t)) { titleEl = c; title = t; break; } }
+      const dt = titleFromDocTitle(doc);
+      if (!title && plausible(dt.title)) title = dt.title;
       const input = emptyInput('linkedin', id ? `https://www.linkedin.com/jobs/view/${id}/` : url.toString());
       input.jobKey = id;
       input.title = title;
       if (!input.title) return null;
-      input.company = text(first(pane, ['.job-details-jobs-unified-top-card__company-name', '.jobs-unified-top-card__company-name', '.topcard__org-name-link', '.top-card-layout__card a[href*="/company/"]']));
+      input.company = text(first(pane, ['.job-details-jobs-unified-top-card__company-name', '.jobs-unified-top-card__company-name', '.topcard__org-name-link', '.top-card-layout__card a[href*="/company/"]', 'a[href*="/company/"]'])) ?? dt.company;
       const meta = text(first(pane, ['.job-details-jobs-unified-top-card__primary-description-container', '.jobs-unified-top-card__primary-description', '.topcard__flavor--bullet']));
       input.location = meta?.split('·')[0]?.trim() || null;
       const prefs = [...pane.querySelectorAll('.job-details-fit-level-preferences button, .job-details-preferences-and-skills__pill, .job-criteria__text')].map((e) => text(e) ?? '').join(' | ');

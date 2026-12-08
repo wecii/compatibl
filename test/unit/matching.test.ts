@@ -43,7 +43,8 @@ describe('matching', () => {
     expect(r.matchedRequirements).toContain('Kubernetes'); // alias k8s
     expect(r.missingRequirements).toContain('Rust');
     const withUnknown = await run(profile(), null, ai({ requirements: { ...ai().requirements, mustHave: [...ai().requirements.mustHave, req('Strong communication', [])] } }));
-    expect(withUnknown.insufficientInfo).toContain('Strong communication');
+    expect(withUnknown.improvements).toContain('Strong communication'); // soft skill: never a gap / unknown, offered as CV improvement
+    expect(withUnknown.missingRequirements).not.toContain('Strong communication');
     expect(withUnknown.categories.technical).toBe(r.categories.technical);
   });
   it('AI cannot fabricate a full match without evidence', async () => {

@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { SavedFiles } from '../shared/protocol';
-import type { CvChange, NormalizedJob, TailoredCoverLetterAI, TailoredCvAI } from '../shared/schemas';
+import type { CvChange, InterviewGuideAI, NormalizedJob, TailoredCoverLetterAI, TailoredCvAI } from '../shared/schemas';
 import { HostError } from './common';
 import { childEnv, type HostConfig } from './config';
 
@@ -51,7 +51,8 @@ h2{font:700 9.6pt/1.2 ${SANS};text-transform:uppercase;margin:11px 0 4px}
 .role{display:flex;justify-content:space-between;gap:12px;margin:5px 0 1px;font-size:9.2pt}.role .d{white-space:nowrap}
 p{margin:2px 0;text-align:justify}
 ul{margin:1px 0 2px;padding-left:34px}li{margin:1.5px 0;text-align:justify}
-section.indent>p,section.indent>.item{margin-left:22px}`;
+section.indent>p,section.indent>.item{margin-left:22px}
+h2,.role{break-after:avoid}li,.role{break-inside:avoid}`;
 
 /**
  * Renders the CV markdown grammar produced by the tailoring prompt into a one-page layout that mirrors the user's own CV:
@@ -159,7 +160,73 @@ async function write(job: NormalizedJob, ctx: WriteCtx, files: Record<string, st
 }
 
 export const saveCv = (job: NormalizedJob, r: TailoredCvAI, ctx: WriteCtx) =>
-  write(job, ctx, { 'cv.md': r.cvMarkdown, 'cv-changes.md': changesMarkdown(job, r) }, { name: 'cv.pdf', html: (sc) => cvToHtml(r.cvMarkdown, `CV — ${job.metadata.title}`, sc), maxPages: 1 });
+  write(job, ctx, { 'cv.md': r.cvMarkdown, 'cv-changes.md': changesMarkdown(job, r) }, { name: 'cv.pdf', html: (sc) => cvToHtml(r.cvMarkdown, `CV — ${job.metadata.title}`, sc), maxPages: Infinity /* a longer CV just spans more pages; never shrink it */ });
 
 export const saveCoverLetter = (job: NormalizedJob, r: TailoredCoverLetterAI, ctx: WriteCtx) =>
   write(job, ctx, { 'cover-letter.md': r.letter }, { name: 'cover-letter.pdf', html: (sc) => letterToHtml(r.letter, `Cover letter — ${job.metadata.title}`, sc), maxPages: 1 });
+
+// ---------------- Interview preparation guide (PDF only) ----------------
+const GUIDE_CSS = `@page{size:A4;margin:16mm 15mm 16mm 15mm}
+*{box-sizing:border-box}body{margin:0;font:10pt/1.45 ${SANS};color:#1a1a1a;-webkit-print-color-adjust:exact}
+h1{font:700 20pt/1.15 ${SERIF};margin:0 0 2px}.sub{color:#555;margin:0 0 14px;font-size:9pt}
+h2{font:700 12.5pt/1.2 ${SANS};margin:20px 0 8px;padding-bottom:4px;border-bottom:1.5px solid #1a1a1a;break-after:avoid}
+h3{font:700 9.5pt/1.2 ${SANS};text-transform:uppercase;letter-spacing:.04em;color:#444;margin:10px 0 3px;break-after:avoid}
+p{margin:2px 0 6px}ul{margin:2px 0 6px;padding-left:18px}li{margin:2px 0}
+.kv{margin:0 0 6px;break-inside:avoid}.kv b{display:block;font-size:8.5pt;text-transform:uppercase;letter-spacing:.04em;color:#555}
+.note{background:#f6f6f2;border-left:3px solid #999;padding:6px 9px;font-size:9pt;color:#444;margin:8px 0;break-inside:avoid}
+.qa{border:1px solid #bbb;border-radius:4px;margin:0 0 12px;break-inside:avoid;overflow:hidden}
+.qa .q{background:#1a1a1a;color:#fff;padding:6px 10px;font-weight:700}
+.qa .a{padding:7px 10px;font-family:${SERIF};font-size:10.2pt;line-height:1.5}
+.qa .h{padding:6px 10px;background:#f1f3f6;border-top:1px dashed #aaa;font-size:9pt}.qa .h b{color:#245}
+.qa .h ul{margin:2px 0 0}
+table{border-collapse:collapse;width:100%;margin:2px 0 8px}td,th{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top;font-size:9.3pt}
+ul.src{font-size:8pt;color:#555;word-break:break-all}th{background:#eee}tr{break-inside:avoid}.top{font-weight:700}.min{white-space:nowrap;font-weight:700}`;
+
+const ul = (xs: string[]) => (xs.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+const kv = (k: string, v: string) => (v.trim() ? `<div class="kv"><b>${esc(k)}</b>${esc(v)}</div>` : '');
+
+export function guideToHtml(g: InterviewGuideAI, job: NormalizedJob): string {
+  const b = g.briefing; const s = g.strategy;
+  const company = g.company || job.metadata.company || 'Company';
+  const body = `<h1>${esc(company)} — Interview Preparation</h1><p class="sub">${esc(job.metadata.title)}${job.metadata.company ? ` · ${esc(job.metadata.company)}` : ''} · ${new Date().toISOString().slice(0, 10)}</p>
+<h2>1. Company &amp; Role Briefing</h2>
+${kv('Company Overview', b.companyOverview)}${kv('Products & Services', b.productsServices)}${kv('Business Model', b.businessModel)}${kv('Team & Domain', b.teamDomain)}${kv('Role Overview', b.roleOverview)}${kv('Technology Stack', b.technologyStack)}${kv('Recent Developments', b.recentDevelopments)}${kv('Compensation', b.compensation)}
+${b.verifyNote.trim() ? `<div class="note">${esc(b.verifyNote)}</div>` : ''}
+<h2>2. Interview Strategy</h2>
+${kv('Interview Type', s.interviewType)}${kv('Interviewer Profile', s.interviewerProfile)}${kv('Role Alignment', s.roleAlignment)}${kv('Main Message', s.mainMessage)}
+<h3>Key Strengths</h3>${ul(s.keyStrengths)}<h3>Competitive Advantages</h3>${ul(s.competitiveAdvantages)}<h3>Potential Gaps</h3>${ul(s.potentialGaps)}<h3>Key Experiences</h3>${ul(s.keyExperiences)}
+<h2>3. Interview Questions &amp; Answers</h2>
+${g.questions.map((q, i) => `<div class="qa"><div class="q">${i + 1}. ${esc(q.question)}</div><div class="a"><b>Answer:</b> ${esc(q.answer)}</div><div class="h"><b>Hint</b>${ul(q.hint)}</div></div>`).join('\n')}
+<h2>4. Behavioral &amp; Interviewer Assessment</h2>
+${g.behavioral.estimated ? '<div class="note">Şirketin gerçek değerlendirme kriterleri bilinmiyor; aşağıdakiler tahminidir.</div>' : ''}
+<table><tr><th>Trait</th><th>Verilecek mesaj</th></tr>${g.behavioral.traits.map((t) => `<tr><td>${esc(t.trait)}</td><td>${esc(t.message)}</td></tr>`).join('')}</table>
+<h2>5. Questions to Ask the Interviewer</h2>
+<ol>${g.questionsToAsk.map((q) => `<li class="${q.top ? 'top' : ''}">${esc(q.question)}${q.top ? ' ★' : ''}</li>`).join('')}</ol><p class="sub">★ = en önemli 3 soru</p>
+<h2>6. Final Preparation Plan (60 dk)</h2>
+<table><tr><th>Süre</th><th>Odak</th><th>Detay</th></tr>${g.plan.map((p) => `<tr><td class="min">${p.minutes} dk</td><td>${esc(p.focus)}</td><td>${esc(p.detail)}</td></tr>`).join('')}</table>
+<h2>7. Final Recommendations</h2>${ul(g.recommendations)}
+${g.sources.length ? `<h3>Kaynaklar</h3><ul class="src">${g.sources.filter((u) => /^https?:\/\//.test(u)).map((u) => `<li>${esc(u)}</li>`).join('')}</ul>` : ''}`;
+  return page(`${company} Interview Preparation`, GUIDE_CSS, body);
+}
+
+/** `<Company>_Interview_Preparation.pdf` (ASCII, no separators from the company name survive). */
+export function guideFileName(company: string): string {
+  const c = company.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
+  return `${c || 'Company'}_Interview_Preparation.pdf`;
+}
+
+/** Writes the guide PDF into `<root>/Get-Ready/` (overwrites the previous one for the same company). */
+export async function saveInterviewGuide(g: InterviewGuideAI, job: NormalizedJob, ctx: WriteCtx): Promise<SavedFiles> {
+  const dir = path.join(ctx.root, 'Get-Ready');
+  const saved: SavedFiles = { dir, files: [], pages: null, pdfError: null };
+  try { await mkdir(dir, { recursive: true, mode: 0o700 }); }
+  catch (e) { throw new HostError('INTERNAL', `could not write documents to ${dir}: ${(e as NodeJS.ErrnoException).code ?? 'error'}. Set outputDir in the host config.json.`); }
+  const browser = findBrowser(ctx.env, ctx.cfg);
+  if (!browser) { saved.pdfError = 'No Chrome/Edge/Chromium found to render the PDF. Install one or set browserPath in the host config.json.'; return saved; }
+  try {
+    const buf = await htmlToPdf(browser, guideToHtml(g, job), ctx.env);
+    const f = path.join(dir, guideFileName(g.company || job.metadata.company || ''));
+    await writeFile(f, buf, { mode: 0o600 }); saved.files.push(f); saved.pages = pdfPageCount(buf);
+  } catch (e) { saved.pdfError = `PDF rendering failed (${(e as Error).message.split('\n')[0].slice(0, 160)})`; }
+  return saved;
+}

@@ -217,6 +217,8 @@ export const JobMatchResultSchema = z.object({
   missingRequirements: z.array(z.string()),
   partialMatches: z.array(z.string()),
   insufficientInfo: z.array(z.string()),
+  /** Soft skills / attitudes the posting asks for: never scored or reported as gaps, but worth weaving into the CV. */
+  improvements: z.array(z.string()).default([]),
   hardConstraintViolations: z.array(z.string()),
   strengths: z.array(z.string()),
   concerns: z.array(z.string()),
@@ -248,6 +250,8 @@ export const TailorContextSchema = z.object({
   partial: z.array(z.object({ requirement: z.string().max(400), evidence: z.string().max(400) })).max(60),
   gaps: z.array(z.string().max(400)).max(60),
   unknown: z.array(z.string().max(400)).max(60),
+  /** Soft skills the posting asks for: to be written into the CV (summary, bullets) in the job's wording. */
+  improvements: z.array(z.string().max(400)).max(60).default([]),
   strengths: z.array(z.string().max(400)).max(20),
 });
 export type TailorContext = z.infer<typeof TailorContextSchema>;
@@ -280,3 +284,39 @@ export const TailoredCoverLetterAISchema = z.object({
   notClaimed: z.array(z.string().max(400)).max(40),
 });
 export type TailoredCoverLetterAI = z.infer<typeof TailoredCoverLetterAISchema>;
+
+/** Short outreach note to the recruiter / hiring contact after applying. Only shown to the user, never sent. */
+export const RecruiterMessageAISchema = z.object({ message: z.string().max(3000) });
+export type RecruiterMessageAI = z.infer<typeof RecruiterMessageAISchema>;
+
+/** Interview preparation for an applied job: what to watch for, how to prepare, keywords to be fluent in. Shown to the user and saved locally. */
+export const InterviewPrepAISchema = z.object({
+  attentionPoints: z.array(z.string().max(500)).max(12),
+  preparationTips: z.array(z.string().max(500)).max(12),
+  keywords: z.array(z.string().max(80)).max(30),
+});
+export type InterviewPrep = z.infer<typeof InterviewPrepAISchema>;
+
+/** Full, job-specific interview preparation guide (rendered to a PDF by the host). Explanations are Turkish; questions/answers are English. */
+const S = (n: number) => z.string().max(n);
+export const InterviewGuideAISchema = z.object({
+  company: S(120),
+  briefing: z.object({
+    companyOverview: S(900), productsServices: S(900), businessModel: S(700), teamDomain: S(700), roleOverview: S(900),
+    technologyStack: S(700), recentDevelopments: S(900), compensation: S(500),
+    /** which statements come from the posting vs. general knowledge that should be verified */
+    verifyNote: S(600),
+  }),
+  strategy: z.object({
+    interviewType: S(400), interviewerProfile: S(600), roleAlignment: S(900), mainMessage: S(600),
+    keyStrengths: z.array(S(400)).max(8), competitiveAdvantages: z.array(S(400)).max(6), potentialGaps: z.array(S(500)).max(6), keyExperiences: z.array(S(500)).max(8),
+  }),
+  questions: z.array(z.object({ question: S(300), answer: S(1800), hint: z.array(S(500)).min(1).max(6) })).min(1).max(10),
+  behavioral: z.object({ estimated: z.boolean(), traits: z.array(z.object({ trait: S(80), message: S(400) })).min(3).max(10) }),
+  questionsToAsk: z.array(z.object({ question: S(300), top: z.boolean() })).min(1).max(5),
+  plan: z.array(z.object({ minutes: z.number().int().min(1).max(60), focus: S(120), detail: S(500) })).min(3).max(8),
+  recommendations: z.array(S(500)).min(3).max(5),
+  /** pages actually consulted during research (http/https URLs) */
+  sources: z.array(S(300)).max(10),
+});
+export type InterviewGuideAI = z.infer<typeof InterviewGuideAISchema>;

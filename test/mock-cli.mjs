@@ -63,6 +63,19 @@ function build() {
   if (task === 'tailorCoverLetter') {
     return { letter: 'Dear Acme team,\n\nI would love to join.\n', highlights: [{ point: 'Kubernetes', source: 'CV: platform role', requirement: 'Kubernetes' }], notClaimed: [] };
   }
+  if (task === 'interviewGuide') {
+    const tr = { trait: 'Ownership', message: 'Sahiplenme göster.' };
+    return { company: 'Acme Corp', briefing: { companyOverview: 'x', productsServices: 'x', businessModel: 'x', teamDomain: 'x', roleOverview: 'x', technologyStack: 'Kubernetes', recentDevelopments: 'İlanda belirtilmemiş', compensation: 'İlanda belirtilmemiş', verifyNote: 'doğrulayın' },
+      strategy: { interviewType: 'HR', interviewerProfile: 'x', roleAlignment: 'x', mainMessage: 'x', keyStrengths: ['a'], competitiveAdvantages: ['b'], potentialGaps: ['c'], keyExperiences: ['d'] },
+      questions: [{ question: 'Tell me about yourself.', answer: 'I am an engineer.', hint: ['Kısa tut'] }], behavioral: { estimated: true, traits: [tr, tr, tr] },
+      questionsToAsk: [{ question: 'How is the team structured?', top: true }], plan: [{ minutes: 10, focus: 'a', detail: 'b' }, { minutes: 20, focus: 'a', detail: 'b' }, { minutes: 30, focus: 'a', detail: 'b' }], recommendations: ['a', 'b', 'c'], sources: ['https://example.com/about'] };
+  }
+  if (task === 'interviewPrep') {
+    return { attentionPoints: ['Expect questions on Kubernetes in production.'], preparationTips: ['Revise cluster networking basics.'], keywords: ['Kubernetes', 'Terraform'] };
+  }
+  if (task === 'recruiterMessage') {
+    return { message: 'Hi [Name],\n\nI recently applied for the role and wanted to reach out directly.\n\nBest,\nBoran' };
+  }
   if (task === 'answerQuestions') {
     const qs = JSON.parse(between('<<<UNTRUSTED_FORM_QUESTIONS_BEGIN>>>', '<<<UNTRUSTED_FORM_QUESTIONS_END>>>'));
     const bank = JSON.parse(between('<<<ANSWER_BANK_BEGIN>>>', '<<<ANSWER_BANK_END>>>'));

@@ -5,11 +5,13 @@ import { FormDataSchema, type FormData, type AnswerEntry } from '../shared/forms
 import { ApplicationDocsSchema, JobMatchResultSchema, NormalizedJobSchema, UserProfileSchema } from '../shared/schemas';
 import { DEFAULT_SETTINGS, type Settings } from '../shared/settings';
 import { computeMatch } from '../shared/matching';
-import type { AnalyzedRow } from '../shared/messages';
-import { getApplications } from './applications';
+import type { AnalyzedRow, ProfileSummary } from '../shared/messages';
+import { getApplications, stageOf } from './applications';
+import { getRecruiterMessages } from './recruiter-messages';
+import { getInterviewPreps } from './interview-prep';
+import { getGuideRecords } from './guide-records';
 import { getStoredFlags } from './flags';
 import { applyFlags, languageBlockers, makeFlags } from '../shared/flags';
-import { profileVersionOf } from '../shared/hash';
 
 const DB_NAME = 'jobmatch';
 const STORES = ['jobs', 'analyses', 'matches'] as const;
@@ -82,22 +84,11 @@ export async function putMatch(key: string, wHash: string, result: JobMatchResul
   await tx('matches', 'readwrite', (s) => s.put({ key, jobId: result.jobId, profileVersion: result.profileVersion, weightsHash: wHash, savedAt: new Date().toISOString(), result } satisfies MatchRec));
 }
 /** Latest valid result for a job under the current profile/config (listing-card lookup). */
-export async function getLatestMatch(jobId: string, profileVersion: string, wHash: string): Promise<JobMatchResult | null> {
+export async function getLatestMatch(jobId: string, _profileVersion: string, wHash: string): Promise<JobMatchResult | null> {
   const recs = (await tx('matches', 'readonly', (s) => s.index('jobId').getAll(jobId))) as MatchRec[];
-  const ok = recs.filter((r) => r.profileVersion === profileVersion && r.weightsHash === wHash && r.key.includes(`|c${MATCH_CONFIG_VERSION}|`) && r.key.includes(`|a${MATCH_SCHEMA_VERSION}|`));
+  const ok = recs.filter((r) => r.profileVersion === _profileVersion && r.weightsHash === wHash && r.key.includes(`|c${MATCH_CONFIG_VERSION}|`) && r.key.includes(`|a${MATCH_SCHEMA_VERSION}|`));
   ok.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   return ok[0]?.result ?? null;
-}
-/** Drop analyses/matches that belong to profile versions other than the current one. */
-export async function pruneOtherProfiles(current: string) {
-  const d = await db();
-  for (const s of ['analyses', 'matches'] as const) {
-    await new Promise<void>((res, rej) => {
-      const t = d.transaction(s, 'readwrite'); const cur = t.objectStore(s).openCursor();
-      cur.onsuccess = () => { const c = cur.result; if (!c) return; if ((c.value as { profileVersion: string }).profileVersion !== current) c.delete(); c.continue(); };
-      t.oncomplete = () => res(); t.onerror = () => rej(t.error);
-    });
-  }
 }
 export async function clearAll() { for (const s of STORES) await tx(s, 'readwrite', (os) => os.clear()); }
 
@@ -114,29 +105,76 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
   await chrome.storage.local.set({ settings: next });
   return next;
 }
+/** One profile per installation: editing the CV never invalidates stored analyses; new analyses always use the latest profile. */
+export const SINGLE_PROFILE = 'current';
+interface ProfileRec { id: string; name: string; profile: UserProfile }
+async function profilesState(): Promise<{ profiles: ProfileRec[]; activeId: string }> {
+  const data = await chrome.storage.local.get(['profiles', 'activeProfileId', 'profile', 'docs']);
+  let profiles = Array.isArray(data.profiles) ? data.profiles.filter((x: any) => x && typeof x.id === 'string' && UserProfileSchema.safeParse(x.profile).success) as ProfileRec[] : [];
+  let activeId = typeof data.activeProfileId === 'string' ? data.activeProfileId : '';
+  if (!profiles.length && data.profile && UserProfileSchema.safeParse(data.profile).success) {
+    profiles = [{ id: 'default', name: 'Default profile', profile: UserProfileSchema.parse(data.profile) }]; activeId = 'default';
+    await chrome.storage.local.set({ profiles, activeProfileId: activeId });
+  }
+  if (!profiles.length) {
+    const rec = { id: 'default', name: 'My profile', profile: UserProfileSchema.parse({}) };
+    profiles = [rec]; activeId = rec.id;
+    await chrome.storage.local.set({ profiles, activeProfileId: activeId, ...(data.docs ? { profileDocs: { default: data.docs } } : {}) });
+  } else if (!data.activeProfileId) {
+    activeId = profiles[0].id;
+    await chrome.storage.local.set({ activeProfileId: activeId });
+  }
+  if (!profiles.some((p) => p.id === activeId)) activeId = profiles[0]?.id ?? '';
+  return { profiles, activeId };
+}
+export async function listProfiles(): Promise<ProfileSummary[]> {
+  const { profiles, activeId } = await profilesState();
+  return profiles.map((p) => ({ ...p, active: p.id === activeId }));
+}
+export async function selectProfile(id: string) {
+  const { profiles } = await profilesState(); if (!profiles.some((p) => p.id === id)) throw new Error('Profile not found.');
+  await chrome.storage.local.set({ activeProfileId: id });
+}
+export async function createProfile(name: string, raw: unknown) {
+  const { profiles } = await profilesState(); const profile = UserProfileSchema.parse(raw);
+  const rec = { id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`, name: name.trim().slice(0, 80) || 'New profile', profile };
+  await chrome.storage.local.set({ profiles: [...profiles, rec], activeProfileId: rec.id });
+  return rec;
+}
+export async function deleteProfile(id: string) {
+  const { profiles, activeId } = await profilesState(); if (profiles.length < 2) throw new Error('Keep at least one profile.');
+  const next = profiles.filter((p) => p.id !== id); const selected = activeId === id ? next[0].id : activeId;
+  await chrome.storage.local.set({ profiles: next, activeProfileId: selected });
+}
 export async function getProfile(): Promise<{ profile: UserProfile; version: string } | null> {
-  const { profile } = await chrome.storage.local.get('profile');
-  if (!profile) return null;
-  const p = UserProfileSchema.safeParse(profile);
-  return p.success ? { profile: p.data, version: await profileVersionOf(p.data) } : null;
+  const { profiles, activeId } = await profilesState(); const rec = profiles.find((p) => p.id === activeId);
+  return rec ? { profile: rec.profile, version: rec.id } : null;
 }
 export async function saveProfile(raw: unknown): Promise<{ profile: UserProfile; version: string }> {
-  const profile = UserProfileSchema.parse(raw);
-  await chrome.storage.local.set({ profile });
-  const version = await profileVersionOf(profile);
-  await pruneOtherProfiles(version);
-  return { profile, version };
+  const profile = UserProfileSchema.parse(raw); const { profiles, activeId } = await profilesState();
+  if (!activeId) { const rec = await createProfile('My profile', profile); return { profile: rec.profile, version: rec.id }; }
+  await chrome.storage.local.set({ profiles: profiles.map((p) => p.id === activeId ? { ...p, profile } : p) });
+  return { profile, version: activeId };
 }
 
 // ---- source documents (CV text, cover-letter template, notes, rules) ----
 export async function getDocs(): Promise<ApplicationDocs> {
-  const { docs } = await chrome.storage.local.get('docs');
-  const p = ApplicationDocsSchema.safeParse(docs ?? {});
+  const { activeId } = await profilesState();
+  return getProfileDocs(activeId);
+}
+export async function getProfileDocs(id: string): Promise<ApplicationDocs> {
+  const { profileDocs, docs } = await chrome.storage.local.get(['profileDocs', 'docs']) as { profileDocs?: Record<string, unknown>; docs?: unknown };
+  const selectedDocs = profileDocs?.[id] ?? (id === 'default' ? docs : undefined);
+  const p = ApplicationDocsSchema.safeParse(selectedDocs ?? {});
   return p.success ? p.data : ApplicationDocsSchema.parse({});
 }
 export async function saveDocs(raw: unknown): Promise<ApplicationDocs> {
+  const { activeId } = await profilesState(); return saveProfileDocs(activeId, raw);
+}
+export async function saveProfileDocs(id: string, raw: unknown): Promise<ApplicationDocs> {
   const docs = ApplicationDocsSchema.parse(raw);
-  await chrome.storage.local.set({ docs });
+  const { profileDocs = {} } = await chrome.storage.local.get('profileDocs') as { profileDocs?: Record<string, ApplicationDocs> };
+  await chrome.storage.local.set({ profileDocs: { ...profileDocs, [id]: docs } });
   return docs;
 }
 
@@ -174,7 +212,24 @@ async function resolveRec(r: MatchRec, settings: Settings, prof: { profile: User
   }
   return { job: job.data, result };
 }
-const currentRecs = (recs: MatchRec[], version: string) => recs.filter((r) => r.profileVersion === version && r.key.includes(`|a${MATCH_SCHEMA_VERSION}|`));
+const currentRecs = (recs: MatchRec[], version: string) => recs.filter((r) => {
+  const current = r.profileVersion === version;
+  // Old releases used the literal "current" profile version for the single saved profile.
+  const legacyDefault = version === 'default' && r.profileVersion === 'current';
+  return (current || legacyDefault) && r.key.includes(`|a${MATCH_SCHEMA_VERSION}|`);
+});
+
+/** Remembered alias hits (job key seen on a page → job id it was analyzed under), so cards without apply URL / full text resolve like the detail view did. */
+export async function getAliasTarget(key: string): Promise<string | null> {
+  const { aliases } = (await chrome.storage.local.get('aliases')) as { aliases?: Record<string, string> };
+  return aliases?.[key] ?? null;
+}
+export async function putAlias(key: string, target: string) {
+  if (key === target) return;
+  const { aliases } = (await chrome.storage.local.get('aliases')) as { aliases?: Record<string, string> };
+  if (aliases?.[key] === target) return;
+  await chrome.storage.local.set({ aliases: { ...(aliases ?? {}), [key]: target } });
+}
 
 /** Latest analysis of a job for the current profile (any weights → recomputed). Used for listing cards, which have no content hash. */
 export async function getLatestResolved(jobId: string, settings: Settings, prof: { profile: UserProfile; version: string }): Promise<{ job: NormalizedJob; result: JobMatchResult } | null> {
@@ -224,13 +279,34 @@ export async function listAnalyzed(settings: Settings, prof: { profile: UserProf
   for (const r of currentRecs((await tx('matches', 'readonly', (s) => s.getAll())) as MatchRec[], prof.version)) {
     const cur = latest.get(r.jobId); if (!cur || r.savedAt > cur.savedAt) latest.set(r.jobId, r);
   }
-  const apps = await getApplications(); const stored = await getStoredFlags();
+  const apps = await getApplications(prof.version); const savedMsgs = await getRecruiterMessages(prof.version); const savedPreps = await getInterviewPreps(prof.version); const guides = await getGuideRecords(prof.version); const stored = await getStoredFlags(prof.version);
   const rows: AnalyzedRow[] = [];
   for (const r of latest.values()) {
     const x = await resolveRec(r, settings, prof, wh); if (!x) continue;
     const app = apps[r.jobId];
     const flags = makeFlags(languageBlockers(x.job, prof.profile), stored[r.jobId]);
-    rows.push({ jobId: r.jobId, job: x.job, result: applyFlags(x.result, flags), analyzedAt: r.savedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null, flags });
+    rows.push({ jobId: r.jobId, job: x.job, result: applyFlags(x.result, flags), analyzedAt: r.savedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null, stage: stageOf(app), stageAt: stageOf(app) ? app?.stageAt ?? null : null, comments: app?.comments ?? [], interviewPrep: savedPreps[r.jobId] ?? null, interviewGuide: guides[r.jobId] ?? null, flags, recruiterMessage: savedMsgs[r.jobId] ?? null });
+  }
+  const { manualJobs = [] } = await chrome.storage.local.get('manualJobs') as { manualJobs?: { job: NormalizedJob; stage: import('../shared/stages').AppStage | null; createdAt: string; profileId?: string }[] };
+  for (const item of manualJobs.filter((x) => (x.profileId ?? 'default') === prof.version)) {
+    const job = item.job;
+    const analyzedAt = item.createdAt;
+    const result: JobMatchResult = { schemaVersion: MATCH_SCHEMA_VERSION, jobId: job.id, profileVersion: prof.version, configVersion: MATCH_CONFIG_VERSION, overallScore: null, rawScore: null, capped: false, confidence: 0, label: 'insufficient', categories: { technical: null, experience: null, responsibilities: null, location: null, language: null }, weightsUsed: settings.weights, matchedRequirements: [], missingRequirements: [], partialMatches: [], insufficientInfo: [], improvements: [], hardConstraintViolations: [], strengths: [], concerns: [], explanation: 'Manually added job; no match analysis has been run.', outcomes: [], analyzedAt };
+    const app = apps[job.id];
+    rows.push({ jobId: job.id, job, result, analyzedAt, applied: !!app?.applied, appliedAt: app?.appliedAt ?? null, stage: stageOf(app) ?? item.stage, stageAt: app?.stageAt ?? analyzedAt, comments: app?.comments ?? [], interviewPrep: savedPreps[job.id] ?? null, interviewGuide: guides[job.id] ?? null, flags: makeFlags(languageBlockers(job, prof.profile), stored[job.id]), recruiterMessage: savedMsgs[job.id] ?? null });
   }
   return rows.sort((a, b) => b.analyzedAt.localeCompare(a.analyzedAt));
+}
+
+export async function createManualJob(input: { title: string; company: string; description: string; salary: string; stage: import('../shared/stages').AppStage | null; profileId?: string }): Promise<NormalizedJob> {
+  const title = input.title.trim().slice(0, 300), company = input.company.trim().slice(0, 200), description = input.description.trim().slice(0, 20_000), salaryText = input.salary.trim().slice(0, 200);
+  if (!title || !company || !description) throw new Error('Title, company and description are required');
+  const id = `manual:${crypto.randomUUID()}`, now = new Date().toISOString();
+  const amount = salaryText.match(/[\d,.]+/)?.[0].replace(/,/g, '');
+  const value = amount ? Number(amount) : null;
+  const currency = salaryText.match(/\b(USD|EUR|GBP|TRY|CAD|AUD|CHF|JPY)\b|[$€£₺]/i)?.[0] ?? null;
+  const job: NormalizedJob = { schemaVersion: JOB_SCHEMA_VERSION, id, source: { platform: 'Manual', url: `https://manual.local/jobs/${id.slice(7)}`, extractedAt: now, contentHash: await sha256Hex(`${title}|${company}|${description}`), applyUrl: null }, metadata: { title, company, descriptionLanguage: null, seniority: null, employmentType: null }, location: { country: null, city: null, workModel: 'unknown', remoteRestrictions: [] }, requirements: { mustHave: [], niceToHave: [], languages: [], experience: [] }, responsibilities: [], compensation: { minimum: value, maximum: value, currency, period: null }, confidence: 1, fieldOrigin: { title: 'structured', company: 'structured', compensation: 'structured' }, rawDescription: description };
+  const { manualJobs = [] } = await chrome.storage.local.get('manualJobs') as { manualJobs?: { job: NormalizedJob; stage: import('../shared/stages').AppStage | null; createdAt: string }[] };
+  await chrome.storage.local.set({ manualJobs: [{ job, stage: input.stage, createdAt: now, profileId: input.profileId ?? 'default' }, ...manualJobs] });
+  return job;
 }

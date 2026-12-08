@@ -202,6 +202,48 @@ describe('Analyze all', () => {
     c.stop();
   });
 
+  it('LinkedIn: URL changes before the pane re-renders -> stale previous job text is never attached to the new job', async () => {
+    const href = 'https://www.linkedin.com/jobs/search/?currentJobId=3801234567';
+    const { c, calls, setUrl } = setup(fx('linkedin/listing.html'), href);
+    const titles: Record<string, string> = { '3801234567': 'Senior Software Engineer', '3809876543': 'Staff Platform Engineer', '3805550000': 'Data Engineer' };
+    const body = (id: string) => `${titles[id]}. ` + `Unique ${id} role building payment APIs with TypeScript, Go and Kubernetes. `.repeat(6);
+    document.querySelectorAll<HTMLAnchorElement>('a[href*="/jobs/view/"]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault(); const id = /(\d{10})/.exec(a.getAttribute('href')!)![1];
+      setUrl(`https://www.linkedin.com/jobs/search/?currentJobId=${id}`);       // URL first…
+      setTimeout(() => {                                                          // …title/description lag behind
+        document.querySelector('.job-details-jobs-unified-top-card__job-title')!.textContent = titles[id];
+        document.querySelector('#job-details')!.textContent = body(id);
+      }, 60);
+    }));
+    await c.start();
+    find(/Analyze all/)!.click(); find(/Click again/)!.click();
+    for (let i = 0; i < 100 && analyzeKeys(calls).length < 3; i++) await wait(20);
+    await wait(30);
+    for (const x of calls.filter((x) => x.kind === 'analyze') as any[]) expect(x.input.description).toContain(`Unique ${x.key.split(':')[1]} `);
+    c.stop();
+  });
+
+  it('Reanalyze all: re-collects every analyzed, not-applied job and sends force:true (needs its own confirmation)', async () => {
+    const detail = fx('greenhouse/detail.html');
+    const { c, calls } = setup(fx('greenhouse/listing.html'), 'https://boards.greenhouse.io/hooli', {}, { fetchPage: async () => detail });
+    await c.start();
+    find(/Analyze all/)!.click(); find(/Click again/)!.click();
+    for (let i = 0; i < 60 && analyzeKeys(calls).length < 3; i++) await wait(20);
+    expect(calls.filter((x: any) => x.kind === 'analyze' && x.force)).toHaveLength(0);
+    // simulate the background finishing all three; the first one is already applied to
+    const skipKey = (calls.find((x) => x.kind === 'analyze') as any).key;
+    for (const x of calls.filter((x) => x.kind === 'analyze') as any[]) c.onPush({ kind: 'status', key: x.key, status: { state: 'done', cached: false, applied: x.key === skipKey, flags: { language: { detected: [], override: null, active: false }, notCompatible: false }, job: { metadata: { title: 't', company: 'c' } }, result: { overallScore: 70, label: 'good', hardConstraintViolations: [] } } as never });
+    await wait(20);
+    const before = calls.length;
+    find(/Reanalyze all jobs \(2\)/)!.click();
+    expect(calls.length).toBe(before);                 // first click only asks for confirmation
+    find(/Click again/)!.click();
+    for (let i = 0; i < 60 && calls.slice(before).filter((x) => x.kind === 'analyze').length < 2; i++) await wait(20);
+    const re = calls.slice(before).filter((x) => x.kind === 'analyze') as any[];
+    expect(re).toHaveLength(2); expect(re.every((x) => x.force === true && x.key !== skipKey)).toBe(true);
+    c.stop();
+  });
+
   it('other sites: same-origin fetch + adapter, no navigation', async () => {
     const detail = fx('greenhouse/detail.html');
     const fetched: string[] = [];

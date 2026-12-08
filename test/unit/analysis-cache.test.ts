@@ -55,13 +55,13 @@ describe('analysis pipeline + cache', () => {
     h.m.enqueue('x:1', input, 5, false, 'r2'); await new Promise((r) => setTimeout(r, 30));
     expect(h.calls).toHaveLength(2);
   });
-  it('profile change: reuses normalized job, re-runs only matching; old profile results pruned', async () => {
+  it('profile edit: old results are kept; a forced re-run analyzes again with the new profile', async () => {
     const h = await harness();
     h.m.enqueue('x:1', input, 5, false, 'r1'); await h.done();
     await store.saveProfile({ ...profile, skills: ['TypeScript', 'Go'] });
-    expect((await h.m.lookup('x:1', input)).state).toBe('not-analyzed');
-    h.events.length = 0; h.m.enqueue('x:1', input, 5, false, 'r2'); await h.done();
-    expect(h.calls).toEqual(['normalizeJob', 'analyzeMatch', 'analyzeMatch']);
+    expect((await h.m.lookup('x:1', input)).state).toBe('done');
+    h.events.length = 0; h.m.enqueue('x:1', input, 5, true, 'r2'); await h.done();
+    expect(h.calls).toHaveLength(4);
   });
   it('content change invalidates; weights change recomputes without AI', async () => {
     const h = await harness();
@@ -103,7 +103,7 @@ describe('analysis pipeline + cache', () => {
 });
 
 describe('analyzed jobs list + application status', () => {
-  it('lists analyzed jobs newest first with applied flags; recomputes when weights change; pruned on profile change', async () => {
+  it('lists analyzed jobs newest first with applied flags; recomputes when weights change; kept on profile edit', async () => {
     const { setApplied } = await import('../../src/background/applications');
     const h = await harness();
     h.m.enqueue('x:1', input, 5, false, 'r1'); await h.done();
@@ -121,10 +121,19 @@ describe('analyzed jobs list + application status', () => {
     await store.saveSettings({ weights: { technical: 0, experience: 1, responsibilities: 0, location: 0, language: 0 } });
     expect(await list()).toHaveLength(2); // still listed after a weights change (recomputed locally, no AI call)
     expect(h.calls).toHaveLength(4); void before;
+    const { saveInterviewPrep } = await import('../../src/background/interview-prep');
+    await saveInterviewPrep('x:1', { attentionPoints: ['a'], preparationTips: ['b'], keywords: ['k'] });
+    expect((await list()).find((r) => r.jobId === 'x:1')!.interviewPrep).toEqual({ attentionPoints: ['a'], preparationTips: ['b'], keywords: ['k'] });
+    expect(((await h.m.lookup('x:1', input)) as any).interviewPrep?.keywords).toEqual(['k']);
+    const { setStage } = await import('../../src/background/applications');
+    await setStage('x:1', 'invited'); await setStage('x:1', 'in-progress'); await setStage('x:1', 'rejected');
+    expect((await list()).find((r) => r.jobId === 'x:1')).toMatchObject({ applied: true, stage: 'rejected' });
+    expect((await h.m.lookup('x:1', input)) as any).toMatchObject({ applied: true, stage: 'rejected' });
     await setApplied('x:1', false);
+    expect((await list()).find((r) => r.jobId === 'x:1')).toMatchObject({ applied: false, stage: null });
     expect((await list()).find((r) => r.jobId === 'x:1')).toMatchObject({ applied: false, appliedAt: null });
     await store.saveProfile({ ...profile, skills: ['Go'] });
-    expect(await list()).toEqual([]); // results of the old profile are gone
+    expect(await list()).toHaveLength(2); // profile edits never delete results
   });
 });
 

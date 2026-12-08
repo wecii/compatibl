@@ -7,11 +7,13 @@
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
+    "alarms",
     "nativeMessaging",
     "activeTab",
     "scripting"
   ],
   "host_permissions": [
+    "https://daily-berlin-jobs.vercel.app/*",
     "https://www.linkedin.com/jobs/*",
     "https://*.greenhouse.io/*",
     "https://jobs.lever.co/*",

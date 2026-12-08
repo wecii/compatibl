@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ProviderInfo } from '../shared/protocol';
-import type { StateInfo } from '../shared/messages';
+import type { ProfileSummary, StateInfo } from '../shared/messages';
 import { CATEGORIES, emptyDocs, type ApplicationDocs, type ResumeParseAI, type UserProfile } from '../shared/schemas';
 import { DEFAULT_WEIGHTS, type Settings } from '../shared/settings';
 import { emptyFormData, type AnswerEntry, type Applicant, type FormData } from '../shared/forms';
@@ -23,6 +23,8 @@ export function App() {
   const [state, setState] = useState<StateInfo | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const [profile, setProfile] = useState<UserProfile>(emptyProfile());
+  const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
+  const [profileName, setProfileName] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [docs, setDocs] = useState<ApplicationDocs>(emptyDocs());
@@ -34,8 +36,10 @@ export function App() {
 
   useEffect(() => {
     send<StateInfo>({ kind: 'getState' }).then(setState).catch(general.err);
-    send<UserProfile | null>({ kind: 'getProfile' }).then((p) => p && setProfile(p)).catch(general.err);
-    send<ApplicationDocs>({ kind: 'getDocs' }).then(setDocs).catch(general.err);
+    send<ProfileSummary[]>({ kind: 'listProfiles' }).then(async (list) => {
+      setProfiles(list); const active = list.find((p) => p.active);
+      if (active) { setProfile(active.profile); setDocs(await send<ApplicationDocs>({ kind: 'getProfileDocs', id: active.id })); }
+    }).catch(general.err);
     send<FormData>({ kind: 'getForm' }).then(setForm).catch(general.err);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -81,15 +85,29 @@ export function App() {
     if (!v.ok) return prof.err(new Error(v.errors.join('; ')));
     try {
       await send({ kind: 'saveProfile', profile: v.profile });
+      setProfiles(await send<ProfileSummary[]>({ kind: 'listProfiles' }));
       setDirty(false);
-      prof.ok('Profile saved. Affected matches will be re-scored; normalized jobs are reused.');
+      prof.ok('Profile saved. Existing results are kept (scores are recomputed with the new profile); new and re-run analyses use it.');
     } catch (e) { prof.err(e); }
   };
 
   const editDoc = (patch: Partial<ApplicationDocs>) => { setDocs((d) => ({ ...d, ...patch })); setDocsDirty(true); };
   const saveDocs = async () => {
     docMsg.clear();
-    try { setDocs(await send<ApplicationDocs>({ kind: 'saveDocs', docs })); setDocsDirty(false); docMsg.ok('Documents saved locally.'); } catch (e) { docMsg.err(e); }
+    try { const active = profiles.find((p) => p.active); if (!active) throw new Error('Create a profile first.'); setDocs(await send<ApplicationDocs>({ kind: 'saveProfileDocs', id: active.id, docs })); setDocsDirty(false); docMsg.ok('Documents saved locally.'); } catch (e) { docMsg.err(e); }
+  };
+  const activate = async (id: string) => {
+    try { await send({ kind: 'selectProfile', id }); const list = await send<ProfileSummary[]>({ kind: 'listProfiles' }); setProfiles(list); const active = list.find((p) => p.active)!; setProfile(active.profile); setDocs(await send<ApplicationDocs>({ kind: 'getProfileDocs', id })); setDirty(false); setDocsDirty(false); }
+    catch (e) { general.err(e); }
+  };
+  const addProfile = async () => {
+    try { const name = profileName.trim() || `Profile ${profiles.length + 1}`; const rec = await send<{ id: string }>({ kind: 'createProfile', name, profile: emptyProfile() }); setProfileName(''); await activate(rec.id); }
+    catch (e) { prof.err(e); }
+  };
+  const removeProfile = async () => {
+    const active = profiles.find((p) => p.active); if (!active || profiles.length < 2) return;
+    try { await send({ kind: 'deleteProfile', id: active.id }); const list = await send<ProfileSummary[]>({ kind: 'listProfiles' }); setProfiles(list); const next = list.find((p) => p.active)!; setProfile(next.profile); setDocs(await send<ApplicationDocs>({ kind: 'getProfileDocs', id: next.id })); }
+    catch (e) { prof.err(e); }
   };
   const editApplicant = (patch: Partial<Applicant>) => { setForm((f) => ({ ...f, applicant: { ...f.applicant, ...patch } })); setFormDirty(true); };
   const editAnswer = (id: string, patch: Partial<AnswerEntry>) => { setForm((f) => ({ ...f, answers: f.answers.map((a) => (a.id === id ? { ...a, ...patch } : a)) })); setFormDirty(true); };
@@ -173,6 +191,13 @@ export function App() {
           <div><label htmlFor="min">Dim jobs below score (0 = off)</label>
             <input id="min" type="number" min={0} max={100} value={s.minScore} onChange={(e) => saveSettings({ minScore: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} /></div>
         </div>
+        <h3>Automatic CV improvement</h3>
+        <div className="grid">
+          <div><label className="inline"><input type="checkbox" checked={s.autoImproveCv} onChange={(e) => saveSettings({ autoImproveCv: e.target.checked })} /> Run “Improve CV” automatically after an analysis</label></div>
+          <div><label htmlFor="autocv">…when the score is at or below (0–100)</label>
+            <input id="autocv" type="number" min={0} max={100} value={s.autoImproveCvMaxScore} disabled={!s.autoImproveCv} onChange={(e) => saveSettings({ autoImproveCvMaxScore: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} /></div>
+        </div>
+        <p className="mut">Needs your base CV (Documents section) and the privacy acknowledgement. Runs once per fresh analysis (not for cached results, jobs without a score, or jobs flagged NotCompatibl); the CV text is sent to your AI CLI and the files are written by the native host.</p>
         <h3>Score weights</h3>
         <div className="grid">
           {CATEGORIES.map((k) => (
@@ -244,7 +269,12 @@ export function App() {
       </section>
 
       <section aria-labelledby="h-prof">
-        <h2 id="h-prof">Profile</h2>
+        <h2 id="h-prof">Profiles</h2>
+        <div className="grid"><div><label htmlFor="active-profile">Active profile</label><select id="active-profile" value={profiles.find((p) => p.active)?.id ?? ''} onChange={(e) => void activate(e.target.value)}>{profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
+          <div><label htmlFor="new-profile">New profile name</label><input id="new-profile" value={profileName} onChange={(e) => setProfileName(e.target.value)} placeholder="e.g. Product Manager" /></div></div>
+        <div className="row"><button type="button" onClick={addProfile}>Add profile</button><button type="button" onClick={removeProfile} disabled={profiles.length < 2}>Delete active profile</button></div>
+        <p className="mut">Each profile has its own structured details, CV and documents. Job analysis and improvement use the active profile.</p>
+        <h3>Profile details</h3>
         <ProfileForm profile={profile} onChange={(p) => { setProfile(p); setDirty(true); }} />
         <div className="row">
           <button type="button" className="primary" onClick={saveProfile} disabled={!dirty}>Save profile</button>

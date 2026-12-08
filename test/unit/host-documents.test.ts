@@ -7,7 +7,7 @@ import { cvToHtml, findBrowser, jobFolderName, letterToHtml, pdfPageCount } from
 import { tailorCvPrompt } from '../../src/host/prompts';
 import { ApplicationDocsSchema } from '../../src/shared/schemas';
 
-const ctx = { matched: [{ requirement: 'TypeScript', evidence: 'CV' }], unknown: [], partial: [{ requirement: 'Go in production', evidence: 'CV lists Go' }], gaps: ['Rust'], strengths: [] };
+const ctx = { matched: [{ requirement: 'TypeScript', evidence: 'CV' }], unknown: [], improvements: [], partial: [{ requirement: 'Go in production', evidence: 'CV lists Go' }], gaps: ['Rust'], strengths: [] };
 const docs = ApplicationDocsSchema.parse({ baseCv: 'Senior Engineer\n- Go services', coverLetterTemplate: 'Dear {{company}} team,\n...', candidateNotes: 'Go ran in production for 2 years' });
 
 describe('document helpers', () => {
@@ -68,6 +68,28 @@ describe('host: tailorCv / tailorCoverLetter write files', () => {
     expect(r.ok).toBe(true);
     expect(readFileSync(path.join(r.data.saved.dir, 'cover-letter.md'), 'utf8')).toContain('Dear Acme team');
     if (findBrowser(process.env, {})) expect(readdirSync(r.data.saved.dir)).toEqual(expect.arrayContaining(['cover-letter.pdf']));
+  });
+  it('recruiterMessage returns the drafted text and writes no files', async () => {
+    const c = new HostClient(hostFile, { JOBMATCH_OUTPUT_DIR: out }); clients.push(c);
+    const r = await c.call({ id: 't4', type: 'recruiterMessage', provider: 'claude', job: normalizedJob(), profile: profile(), context: ctx, docs });
+    expect(r.ok).toBe(true);
+    expect(r.data.result.message).toContain('Hi [Name]');
+    expect(r.data.saved).toBeUndefined();
+  });
+  it('interviewPrep returns attention points, tips and keywords and writes no files', async () => {
+    const c = new HostClient(hostFile, { JOBMATCH_OUTPUT_DIR: out }); clients.push(c);
+    const r = await c.call({ id: 't5', type: 'interviewPrep', provider: 'claude', job: normalizedJob(), profile: profile(), context: ctx, docs });
+    expect(r.ok).toBe(true);
+    expect(r.data.result.keywords).toContain('Kubernetes');
+    expect(r.data.result.attentionPoints.length).toBeGreaterThan(0);
+    expect(r.data.saved).toBeUndefined();
+  });
+  it('interviewGuide writes <Company>_Interview_Preparation.pdf into Get-Ready/', async () => {
+    const c = new HostClient(hostFile, { JOBMATCH_OUTPUT_DIR: out }); clients.push(c);
+    const r = await c.call({ id: 't6', type: 'interviewGuide', provider: 'claude', job: normalizedJob(), profile: profile(), context: ctx, docs, stage: 'Invited' });
+    expect(r.ok).toBe(true);
+    expect(r.data.saved.dir).toBe(path.join(out, 'Get-Ready'));
+    if (findBrowser(process.env, {})) expect(readdirSync(r.data.saved.dir)).toContain('Acme-Corp_Interview_Preparation.pdf');
   });
   it('rejects a request without docs/context (strict schema)', async () => {
     const c = new HostClient(hostFile, { JOBMATCH_OUTPUT_DIR: out }); clients.push(c);

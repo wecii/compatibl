@@ -2,7 +2,7 @@ import type { Readable, Writable } from 'node:stream';
 import { PROTOCOL_VERSION } from '../shared/constants';
 import { RequestSchema, type ErrorCode, type Request, type Response, type ResponseData } from '../shared/protocol';
 import { HostError } from './common';
-import { saveCoverLetter, saveCv, outputRoot } from './documents';
+import { saveCoverLetter, saveCv, saveInterviewGuide, outputRoot } from './documents';
 import { loadConfig, type HostConfig } from './config';
 import { FrameDecoder, FrameError, MAX_OUTGOING_BYTES, encodeMessage } from './framing';
 import { TaskQueue } from './queue';
@@ -42,9 +42,10 @@ export function startHost(input: Readable, output: Writable, opts: HostOptions =
         default: {
           const provider = providers[req.provider];
           const { data, trace } = await queue.enqueue(req.id, (signal) =>
-            runTaskTraced(provider, req, signal, (prompt) => output.write(encodeMessage({ v: PROTOCOL_VERSION, id: req.id, event: 'start', provider: req.provider, model: req.model ?? null, prompt }))), timeoutMs);
+            runTaskTraced(provider, req, signal, (prompt) => output.write(encodeMessage({ v: PROTOCOL_VERSION, id: req.id, event: 'start', provider: req.provider, model: req.model ?? null, prompt }))), req.type === 'interviewGuide' ? Math.max(timeoutMs, 420_000) : timeoutMs);
           if (req.type === 'tailorCv') return succeed(req.id, { type: 'tailorCv', result: data as never, provider: req.provider, trace, saved: await saveCv(req.job, data as never, { root: outputRoot(env, cfg), env, cfg }) });
           if (req.type === 'tailorCoverLetter') return succeed(req.id, { type: 'tailorCoverLetter', result: data as never, provider: req.provider, trace, saved: await saveCoverLetter(req.job, data as never, { root: outputRoot(env, cfg), env, cfg }) });
+          if (req.type === 'interviewGuide') return succeed(req.id, { type: 'interviewGuide', result: data as never, provider: req.provider, trace, saved: await saveInterviewGuide(data as never, req.job, { root: outputRoot(env, cfg), env, cfg }) });
           return succeed(req.id, { type: req.type, result: data, provider: req.provider, trace } as ResponseData);
         }
       }

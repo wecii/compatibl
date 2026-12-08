@@ -8,7 +8,7 @@ const status = (detected: string[], override: boolean | null, notCompatible = fa
   result: { overallScore: 39, rawScore: 88, capped: true, label: notCompatible ? 'incompatible' : 'blocked', confidence: 0.8, categories: {}, weightsUsed: {}, strengths: [], concerns: [], missingRequirements: [], matchedRequirements: [], partialMatches: [], insufficientInfo: [], hardConstraintViolations: ['x'], explanation: '', analyzedAt: new Date().toISOString() },
   flags: { language: { detected, override, active: override ?? detected.length > 0 }, notCompatible },
 }) as never;
-const actions = () => ({ analyze: vi.fn(), cancel: vi.fn(), openSettings: vi.fn(), setApplied: vi.fn(), openJobs: vi.fn(), tailor: vi.fn(), setFlag: vi.fn() });
+const actions = () => ({ analyze: vi.fn(), cancel: vi.fn(), openSettings: vi.fn(), setApplied: vi.fn(), setStage: vi.fn(), openJobs: vi.fn(), tailor: vi.fn(), recruiterMessage: vi.fn(), interviewPrep: vi.fn(), interviewGuide: vi.fn(), setFlag: vi.fn() });
 const box = (el: HTMLElement, label: string) => el.querySelector(`input[aria-label^="${label}"]`) as HTMLInputElement;
 const toggle = (i: HTMLInputElement, on: boolean) => { i.checked = on; i.dispatchEvent(new Event('change')); };
 

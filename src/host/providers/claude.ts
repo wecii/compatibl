@@ -12,8 +12,9 @@ import type { AIProvider, RunOptions, Task } from './types';
  * Claude Code argv (verified against claude 2.1.329). The prompt goes on stdin, never in argv.
  * `--tools ""` disables every built-in tool; MCP/settings/slash commands are not loaded.
  */
-export function buildClaudeArgs(jsonSchema: Record<string, unknown>, model?: string | null): string[] {
-  const args = ['-p', '--output-format', 'json', '--tools', '', '--json-schema', JSON.stringify(jsonSchema),
+export function buildClaudeArgs(jsonSchema: Record<string, unknown>, model?: string | null, research = false): string[] {
+  // research = web lookup only (WebSearch/WebFetch): no shell, no file access.
+  const args = ['-p', '--output-format', 'json', '--tools', research ? 'WebSearch,WebFetch' : '', ...(research ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--json-schema', JSON.stringify(jsonSchema),
     '--no-session-persistence', '--disable-slash-commands', '--strict-mcp-config', '--setting-sources', ''];
   if (model && /^[\w.\-:\[\]]+$/.test(model)) args.push('--model', model);
   return args;
@@ -67,7 +68,7 @@ export class ClaudeProvider implements AIProvider {
     if (!exe) throw new HostError('PROVIDER_UNAVAILABLE', 'claude executable not found');
     const cwd = await mkdtemp(path.join(os.tmpdir(), 'jobmatch-claude-'));
     try {
-      const r = await runProcess(exe, buildClaudeArgs(jsonSchema, opts.model), { stdin: prompt, cwd, env: childEnv(this.env), signal });
+      const r = await runProcess(exe, buildClaudeArgs(jsonSchema, opts.model, opts.research), { stdin: prompt, cwd, env: childEnv(this.env), signal });
       const usage = parseClaudeUsage(r.stdout); if (usage) opts.onUsage?.(usage);
       return parseClaudeEnvelope(r.stdout, r.stderr, r.code);
     } finally { rm(cwd, { recursive: true, force: true }).catch(() => {}); }
