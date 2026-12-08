@@ -1,6 +1,6 @@
 {
   "name": "jobmatch-local",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Local-first AI job matching browser extension (Chrome/Arc) using Claude Code / Codex CLIs via Native Messaging",
